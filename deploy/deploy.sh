@@ -63,3 +63,4 @@ php -l "$TARGET_DIR/core/config.php"
 HTTP_CODE="$(curl -s -o /dev/null -w "%{http_code}" https://lipapole.ak23studiokits.com/modules/auth/login.php || true)"
 echo "Live HTTP status: $HTTP_CODE"
 echo "Deploy complete."
+

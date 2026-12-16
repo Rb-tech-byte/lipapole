@@ -112,3 +112,4 @@ Configure under **cPanel -> Cron Jobs**:
      `https://lipapole.ak23studiokits.com/modules/auth/callback.php`
    - SMTP host/credentials, SMS provider (Africa's Talking / Twilio), Gemini AI key, and `cron_token` (if calling `modules/system/cron.php` via browser).
 3. Verify API documentation loads at `https://lipapole.ak23studiokits.com/docs/index.html`.
+
