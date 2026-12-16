@@ -1,0 +1,175 @@
+name: CI/CD Deploy to cPanel
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run rsync with --dry-run without modifying the server"
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  ci:
+    name: Validate PHP, SQL, Scripts & OpenAPI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+
+      - name: Lint all PHP files
+        run: |
+          find . -name '*.php' -not -path './vendor/*' -not -path './docs/node_modules/*' -print0 \
+            | xargs -0 -n1 php -l
+
+      - name: Verify repository hygiene and SQL safety
+        run: |
+          set -euo pipefail
+          for forbidden in core/config/database.php .env lipapole_lipa.sql core/error_log.txt; do
+            if git ls-files --error-unmatch "$forbidden" >/dev/null 2>&1; then
+              echo "::error::Forbidden local/secret file is tracked in git: $forbidden"
+              exit 1
+            fi
+          done
+          if git ls-files 'core/storage/cache/*.cache' | grep -q .; then
+            echo "::error::Runtime cache files must not be tracked in git"
+            exit 1
+          fi
+          if grep -qE 'DEFINER=' database/schema.sql; then
+            echo "::error::database/schema.sql must not contain DEFINER clauses for shared cPanel compatibility"
+            exit 1
+          fi
+          bash -n deploy/cpanel-bootstrap.sh deploy/deploy.sh
+
+      - name: Validate OpenAPI YAML
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 -c "import yaml; yaml.safe_load(open('docs/openapi.yaml', encoding='utf-8')); yaml.safe_load(open('.github/workflows/ci-cd.yml', encoding='utf-8')); yaml.safe_load(open('.cpanel.yml', encoding='utf-8'))"
+
+  deploy:
+    name: Deploy to Production (cPanel SSH/rsync)
+    needs: ci
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify required GitHub Secrets
+        env:
+          CPANEL_HOST: ${{ secrets.CPANEL_HOST }}
+          CPANEL_USER: ${{ secrets.CPANEL_USER }}
+          CPANEL_SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          CPANEL_TARGET_DIR: ${{ secrets.CPANEL_TARGET_DIR }}
+        run: |
+          missing=()
+          [ -z "$CPANEL_HOST" ] && missing+=("CPANEL_HOST")
+          [ -z "$CPANEL_USER" ] && missing+=("CPANEL_USER")
+          [ -z "$CPANEL_SSH_KEY" ] && missing+=("CPANEL_SSH_KEY")
+          [ -z "$CPANEL_TARGET_DIR" ] && missing+=("CPANEL_TARGET_DIR")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing required GitHub Repository Secrets: ${missing[*]}"
+            echo "Configure them under Settings -> Secrets and variables -> Actions (see deploy/CPANEL_DEPLOYMENT_GUIDE.md)."
+            exit 1
+          fi
+
+      - name: Configure SSH deploy key
+        env:
+          CPANEL_HOST: ${{ secrets.CPANEL_HOST }}
+          CPANEL_PORT: ${{ secrets.CPANEL_PORT }}
+          CPANEL_SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$CPANEL_SSH_KEY" > ~/.ssh/cpanel_deploy
+          chmod 600 ~/.ssh/cpanel_deploy
+          SSH_PORT="${CPANEL_PORT:-22}"
+          ssh-keyscan -p "$SSH_PORT" -H "$CPANEL_HOST" >> ~/.ssh/known_hosts
+
+      - name: Sync application to cPanel via rsync
+        env:
+          CPANEL_HOST: ${{ secrets.CPANEL_HOST }}
+          CPANEL_PORT: ${{ secrets.CPANEL_PORT }}
+          CPANEL_USER: ${{ secrets.CPANEL_USER }}
+          CPANEL_TARGET_DIR: ${{ secrets.CPANEL_TARGET_DIR }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          SSH_PORT="${CPANEL_PORT:-22}"
+          RSYNC_FLAGS="-az --delete --itemize-changes"
+          if [ "$DRY_RUN" = "true" ]; then
+            RSYNC_FLAGS="$RSYNC_FLAGS --dry-run"
+          fi
+          rsync $RSYNC_FLAGS \
+            -e "ssh -i ~/.ssh/cpanel_deploy -p $SSH_PORT -o BatchMode=yes" \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='docs/node_modules/' \
+            --exclude='core/config/database.php' \
+            --exclude='core/error_log.txt' \
+            --exclude='core/storage/cache/*.cache' \
+            --exclude='*.log' \
+            --exclude='desktop.ini' \
+            --filter='P core/config/database.php' \
+            --filter='P uploads/' \
+            --filter='P backups/' \
+            --filter='P logs/' \
+            --filter='P .well-known/' \
+            --filter='P cgi-bin/' \
+            --filter='P core/error_log.txt' \
+            --filter='P core/storage/cache/' \
+            ./ "${CPANEL_USER}@${CPANEL_HOST}:${CPANEL_TARGET_DIR%/}/"
+
+      - name: Ensure runtime dirs, clear stale cache & remote PHP lint
+        if: ${{ inputs.dry_run != true }}
+        env:
+          CPANEL_HOST: ${{ secrets.CPANEL_HOST }}
+          CPANEL_PORT: ${{ secrets.CPANEL_PORT }}
+          CPANEL_USER: ${{ secrets.CPANEL_USER }}
+          CPANEL_TARGET_DIR: ${{ secrets.CPANEL_TARGET_DIR }}
+        run: |
+          SSH_PORT="${CPANEL_PORT:-22}"
+          ssh -i ~/.ssh/cpanel_deploy -p "$SSH_PORT" -o BatchMode=yes "${CPANEL_USER}@${CPANEL_HOST}" bash -s -- "$CPANEL_TARGET_DIR" << 'EOF'
+          set -euo pipefail
+          TARGET_DIR="${1%/}"
+          mkdir -p "$TARGET_DIR/uploads/branding" \
+                   "$TARGET_DIR/uploads/products" \
+                   "$TARGET_DIR/uploads/profiles" \
+                   "$TARGET_DIR/backups" \
+                   "$TARGET_DIR/logs" \
+                   "$TARGET_DIR/core/storage/cache"
+          chmod 755 "$TARGET_DIR/uploads" "$TARGET_DIR/uploads/branding" "$TARGET_DIR/uploads/products" "$TARGET_DIR/uploads/profiles"
+          chmod 755 "$TARGET_DIR/backups" "$TARGET_DIR/logs" "$TARGET_DIR/core/storage/cache"
+          rm -f "$TARGET_DIR/core/storage/cache/"*.cache
+          php -l "$TARGET_DIR/index.php"
+          php -l "$TARGET_DIR/core/config.php"
+          EOF
+
+      - name: Production HTTP smoke check
+        if: ${{ inputs.dry_run != true }}
+        run: |
+          set -euo pipefail
+          for url in \
+            "https://lipapole.ak23studiokits.com/modules/auth/login.php" \
+            "https://lipapole.ak23studiokits.com/docs/index.html"; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "$url")
+            echo "$code $url"
+            if [ "$code" != "200" ]; then
+              echo "::error::Unexpected HTTP status $code for $url"
+              exit 1
+            fi
+          done

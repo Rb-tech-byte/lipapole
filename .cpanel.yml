@@ -1,0 +1,8 @@
+---
+deployment:
+  tasks:
+    - export DEPLOYPATH=/home/USERNAME/public_html
+    - /bin/mkdir -p $DEPLOYPATH/uploads/branding $DEPLOYPATH/uploads/products $DEPLOYPATH/uploads/profiles $DEPLOYPATH/backups $DEPLOYPATH/logs $DEPLOYPATH/core/storage/cache
+    - /usr/bin/rsync -az --delete --exclude='.git/' --exclude='.github/' --exclude='docs/node_modules/' --exclude='core/config/database.php' --exclude='core/error_log.txt' --exclude='core/storage/cache/*.cache' --filter='P core/config/database.php' --filter='P uploads/' --filter='P backups/' --filter='P logs/' --filter='P .well-known/' --filter='P cgi-bin/' --filter='P core/error_log.txt' --filter='P core/storage/cache/' ./ $DEPLOYPATH/
+    - /bin/rm -f $DEPLOYPATH/core/storage/cache/*.cache
+    - /bin/chmod 755 $DEPLOYPATH/uploads $DEPLOYPATH/uploads/branding $DEPLOYPATH/uploads/products $DEPLOYPATH/uploads/profiles $DEPLOYPATH/backups $DEPLOYPATH/logs $DEPLOYPATH/core/storage/cache

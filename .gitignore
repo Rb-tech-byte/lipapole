@@ -5,11 +5,14 @@ core/config/database.php
 
 # Database dumps & backups
 *.sql
+!database/schema.sql
+!database/seed_defaults.sql
 backups/*
 !backups/.gitkeep
 
 # Logs & temporary files
 core/error_log.txt
+core/storage/cache/*.cache
 *.log
 *.bak
 *.tmp

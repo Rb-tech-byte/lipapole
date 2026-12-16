@@ -14,10 +14,12 @@ info:
     Clean `/api/{module}/{action}` URLs rewrite via `.htaccess` to `/apis/gateway.php?module={module}&action={action}`.
 
 servers:
+  - url: https://lipapole.ak23studiokits.com
+    description: Production Server
   - url: http://localhost/lipapole
     description: Local WAMP Server
-  - url: /lipapole
-    description: Relative Path
+  - url: /
+    description: Relative Origin
 
 tags:
   - name: Products

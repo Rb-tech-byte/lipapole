@@ -14,7 +14,7 @@
  * Get user sidebar menu items
  */
 function getUserSidebarMenu(): array {
-    $base = defined('BASE_URL') ? BASE_URL : '/lipapole/';
+    $base = defined('BASE_URL') ? BASE_URL : '/';
     return [
         [
             'id' => 'dashboard',
