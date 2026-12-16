@@ -1,0 +1,13 @@
+{
+  "name": "lipapole-api-docs",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local Redoc API documentation for LipaPole",
+  "scripts": {
+    "copy-bundle": "node -e \"require('fs').copyFileSync('node_modules/redoc/bundles/redoc.standalone.js', 'redoc.standalone.js')\""
+  },
+  "dependencies": {
+    "redoc": "^2.5.0"
+  }
+}
+

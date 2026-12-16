@@ -1,0 +1,1054 @@
+openapi: 3.0.3
+info:
+  title: LipaPole API
+  version: 1.0.9
+  description: |
+    API reference for the **LipaPole** modular ERP, installment layaway ("Lipa Polepole"), direct order, and Selcom payment platform.
+
+    ### Authentication
+    - **Session Cookie (`PHPSESSID`)**: Required for `/api/*` module gateway endpoints, `/apis/system_api.php`, and `/apis/verify_payment.php` (log in via `/modules/auth/login.php`).
+    - **API Key (`X-API-Key` / `APIKEY`)**: Required for `/apis/sms.php`, matched against `system_settings.api_key`.
+    - **Selcom Webhook Security**: `/webhook/selcom.php` validates optional source IP whitelist (`selcom_webhook_ip_whitelist`), Bearer/`X-Selcom-Webhook-Token`, and HMAC-SHA256 signature (`X-Selcom-Signature`).
+
+    ### Module Gateway Routing
+    Clean `/api/{module}/{action}` URLs rewrite via `.htaccess` to `/apis/gateway.php?module={module}&action={action}`.
+
+servers:
+  - url: http://localhost/lipapole
+    description: Local WAMP Server
+  - url: /lipapole
+    description: Relative Path
+
+tags:
+  - name: Products
+    description: Equipment catalog and product detail endpoints.
+  - name: Installments
+    description: Installment plan creation, payments, verification, and lifecycle management.
+  - name: Payments
+    description: Payment ledger, verification, full-payment processing, and CRUD actions.
+  - name: Payment Status & Verification
+    description: Gateway polling and manual admin payment verification endpoints.
+  - name: Reports
+    description: Revenue and operational reporting endpoints.
+  - name: Users
+    description: Admin user listing and account status management.
+  - name: System
+    description: Real-time polling for notifications and session status.
+  - name: SMS
+    description: SMS messaging API backed by configured SMS providers.
+  - name: Webhooks
+    description: Payment gateway webhook callbacks.
+
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: PHPSESSID
+      description: Active PHP session cookie obtained after authenticating at `/modules/auth/login.php`.
+    ApiKeyHeader:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Configured API key from `system_settings` (`api_key`). `APIKEY` header is also accepted.
+    WebhookToken:
+      type: http
+      scheme: bearer
+      description: Optional Bearer token (or `X-Selcom-Webhook-Token` / `X-Selcom-Signature`) for Selcom webhooks.
+
+  schemas:
+    StandardResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Operation completed successfully
+
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+          example: Unauthorized
+
+    Product:
+      type: object
+      properties:
+        product_id:
+          type: integer
+          example: 9093
+        type:
+          type: string
+          enum: [product, bundle]
+          example: product
+        product_name:
+          type: string
+          example: Audio Technica AT2020
+        brand:
+          type: string
+          example: Audio-Technica
+        category:
+          type: string
+          example: Microphones
+        description:
+          type: string
+        selling_price:
+          type: number
+          format: float
+          example: 320000
+        purchase_price:
+          type: number
+          format: float
+          example: 0
+        image_url:
+          type: string
+          format: uri
+        slug:
+          type: string
+        is_active:
+          type: boolean
+        is_in_stock:
+          type: boolean
+        color_code:
+          type: string
+          example: "#0078D4"
+
+    InstallmentPlan:
+      type: object
+      properties:
+        plan_id:
+          type: integer
+          example: 8013
+        user_id:
+          type: integer
+          example: 1016
+        product_id:
+          type: integer
+          example: 9214
+        product_name:
+          type: string
+          example: Elisonic Mini Monitor Speaker
+        total_amount:
+          type: number
+          format: float
+          example: 730000
+        initial_deposit_amount:
+          type: number
+          format: float
+          example: 135000
+        monthly_amount:
+          type: number
+          format: float
+          example: 105000
+        paid_total:
+          type: number
+          format: float
+          example: 450000
+        remaining_amount:
+          type: number
+          format: float
+          example: 280000
+        progress_percent:
+          type: integer
+          example: 62
+        plan_status:
+          type: string
+          enum: [pending, active, paused, near_expiry, expired, completed, canceled]
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+
+    Payment:
+      type: object
+      properties:
+        payment_id:
+          type: integer
+          example: 7015
+        plan_id:
+          type: integer
+          example: 8013
+        amount:
+          type: number
+          format: float
+          example: 100000
+        payment_method:
+          type: string
+          example: Selcom
+        payment_status:
+          type: string
+          enum: [pending, awaiting_verification, paid, failed, refunded]
+        payment_reference:
+          type: string
+          nullable: true
+        transaction_reference:
+          type: string
+          nullable: true
+        selcom_order_id:
+          type: string
+          nullable: true
+        paid_by:
+          type: integer
+        paid_at:
+          type: string
+          format: date-time
+        member_name:
+          type: string
+
+    PaymentStatusResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        found:
+          type: boolean
+        type:
+          type: string
+          enum: [installment, order]
+        status:
+          type: string
+          enum: [completed, pending, failed, not_found]
+        local_status:
+          type: string
+        verified:
+          type: boolean
+        order_id:
+          type: string
+        amount:
+          type: number
+          format: float
+        receipt_number:
+          type: string
+          nullable: true
+        message:
+          type: string
+
+    SelcomWebhookPayload:
+      type: object
+      required:
+        - order_id
+        - result
+      properties:
+        order_id:
+          type: string
+          example: INST-PAY-8013-7019-1797430000
+        transid:
+          type: string
+          example: S20856896139
+        reference:
+          type: string
+          example: "9988776655"
+        result:
+          type: string
+          example: SUCCESS
+        resultcode:
+          type: string
+          example: "000"
+        payment_status:
+          type: string
+          example: COMPLETED
+        amount:
+          type: number
+          format: float
+          example: 100000
+        channel:
+          type: string
+          example: MPESA
+        msisdn:
+          type: string
+          example: "255712345678"
+
+    UserSummary:
+      type: object
+      properties:
+        user_id:
+          type: integer
+          example: 1016
+        username:
+          type: string
+          example: lawi
+        full_name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [admin, staff, customer]
+        is_active:
+          type: integer
+          enum: [0, 1]
+
+paths:
+  /api/products/list:
+    get:
+      tags: [Products]
+      summary: List all catalog products
+      security:
+        - SessionCookie: []
+      responses:
+        "200":
+          description: Product catalog list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Product"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/products/detail:
+    get:
+      tags: [Products]
+      summary: Get single product details
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: integer
+          example: 9093
+      responses:
+        "200":
+          description: Product details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: "#/components/schemas/Product"
+        "401":
+          description: Unauthorized
+
+  /api/installments/list:
+    get:
+      tags: [Installments]
+      summary: List installment plans
+      description: Returns all plans for elevated roles (`admin`/`staff`) or only the authenticated customer's plans.
+      security:
+        - SessionCookie: []
+      responses:
+        "200":
+          description: List of installment plans
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  currency:
+                    type: string
+                    example: Tsh
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/InstallmentPlan"
+        "401":
+          description: Unauthorized
+
+  /api/installments/create:
+    post:
+      tags: [Installments]
+      summary: Create a new installment plan
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                product_ids[]:
+                  type: array
+                  items:
+                    type: integer
+                product_id:
+                  type: integer
+                total_amount:
+                  type: number
+                  format: float
+                deposit_method:
+                  type: string
+                  enum: [Selcom, Offline Cash]
+                deposit_phone:
+                  type: string
+                  example: "0712345678"
+                user_id:
+                  type: integer
+                  description: Optional customer ID (admin/staff only)
+      responses:
+        "200":
+          description: Plan creation result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardResponse"
+
+  /api/installments/makePayment:
+    post:
+      tags: [Installments]
+      summary: Make an installment payment
+      description: Initiates a Selcom mobile money push or records an Offline Cash payment awaiting admin verification.
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [plan_id, amount, payment_method]
+              properties:
+                plan_id:
+                  type: integer
+                  example: 8013
+                amount:
+                  type: number
+                  format: float
+                  example: 30000
+                payment_method:
+                  type: string
+                  enum: [Selcom, Offline Cash]
+                phone:
+                  type: string
+                  example: "0712345678"
+      responses:
+        "200":
+          description: Payment initiation or recording result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  order_id:
+                    type: string
+                  payment_id:
+                    type: integer
+
+  /api/installments/getPayments:
+    get:
+      tags: [Installments]
+      summary: Get payments for a specific plan
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: plan_id
+          in: query
+          required: true
+          schema:
+            type: integer
+          example: 8013
+      responses:
+        "200":
+          description: Plan payment history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Payment"
+
+  /api/installments/verifyPayment:
+    post:
+      tags: [Installments]
+      summary: Verify a pending installment payment (Admin/Staff)
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [payment_id]
+              properties:
+                payment_id:
+                  type: integer
+      responses:
+        "200":
+          description: Verification outcome
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardResponse"
+
+  /api/installments/recheckPayment:
+    post:
+      tags: [Installments]
+      summary: Recheck Selcom payment status for an installment
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [plan_id, order_id]
+              properties:
+                plan_id:
+                  type: integer
+                order_id:
+                  type: string
+      responses:
+        "200":
+          description: Current Selcom gateway status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  payment_state:
+                    type: object
+
+  /api/installments/cancel:
+    post:
+      tags: [Installments]
+      summary: Cancel an installment plan
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [plan_id]
+              properties:
+                plan_id:
+                  type: integer
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: Cancellation result with penalty and refund calculation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardResponse"
+
+  /api/installments/updateStatus:
+    post:
+      tags: [Installments]
+      summary: Update installment plan status (Admin/Staff)
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [plan_id, status]
+              properties:
+                plan_id:
+                  type: integer
+                status:
+                  type: string
+                  enum: [pending, active, paused, completed, canceled]
+      responses:
+        "200":
+          description: Status update result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardResponse"
+
+  /api/installments/delete:
+    post:
+      tags: [Installments]
+      summary: Delete an installment plan (Admin)
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [plan_id]
+              properties:
+                plan_id:
+                  type: integer
+      responses:
+        "200":
+          description: Deletion result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardResponse"
+
+  /api/payments/list:
+    get:
+      tags: [Payments]
+      summary: List payments
+      description: Customers see only their own payments; elevated users see all payments.
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, awaiting_verification, paid, failed, refunded]
+      responses:
+        "200":
+          description: List of payments
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Payment"
+
+  /api/payments/add:
+    post:
+      tags: [Payments]
+      summary: Add an installment payment record
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [plan_id, amount]
+              properties:
+                plan_id:
+                  type: integer
+                amount:
+                  type: number
+                  format: float
+                payment_method:
+                  type: string
+                  example: Offline Cash
+                reference_no:
+                  type: string
+                notes:
+                  type: string
+                payment_date:
+                  type: string
+                  format: date-time
+      responses:
+        "200":
+          description: Payment creation response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardResponse"
+
+  /api/payments/verify:
+    post:
+      tags: [Payments]
+      summary: Verify a payment (Admin)
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [payment_id]
+              properties:
+                payment_id:
+                  type: integer
+      responses:
+        "200":
+          description: Verification outcome
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardResponse"
+
+  /api/payments/processFull:
+    post:
+      tags: [Payments]
+      summary: Record a full product payment
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [product_id, amount]
+              properties:
+                product_id:
+                  type: integer
+                amount:
+                  type: number
+                  format: float
+                method:
+                  type: string
+                  example: Offline Cash
+                phone:
+                  type: string
+      responses:
+        "200":
+          description: Full payment recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardResponse"
+
+  /api/payments/update:
+    post:
+      tags: [Payments]
+      summary: Update a payment record (Admin)
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [payment_id, amount]
+              properties:
+                payment_id:
+                  type: integer
+                amount:
+                  type: number
+                  format: float
+                payment_method:
+                  type: string
+                payment_date:
+                  type: string
+                  format: date-time
+                reference_no:
+                  type: string
+                notes:
+                  type: string
+      responses:
+        "200":
+          description: Payment updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardResponse"
+
+  /api/payments/delete:
+    post:
+      tags: [Payments]
+      summary: Delete a payment record (Admin)
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [payment_id]
+              properties:
+                payment_id:
+                  type: integer
+      responses:
+        "200":
+          description: Payment deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardResponse"
+
+  /api/reports/revenue:
+    get:
+      tags: [Reports]
+      summary: Get revenue report
+      security:
+        - SessionCookie: []
+      responses:
+        "200":
+          description: Revenue report data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+
+  /api/users/list:
+    get:
+      tags: [Users]
+      summary: List users and stats (Admin)
+      security:
+        - SessionCookie: []
+      responses:
+        "200":
+          description: User directory and summary counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UserSummary"
+                  stats:
+                    type: object
+
+  /api/users/toggleStatus:
+    post:
+      tags: [Users]
+      summary: Activate or deactivate a user (Admin)
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [user_id, is_active]
+              properties:
+                user_id:
+                  type: integer
+                is_active:
+                  type: integer
+                  enum: [0, 1]
+      responses:
+        "200":
+          description: Status toggle result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /apis/payment_status.php:
+    get:
+      tags: [Payment Status & Verification]
+      summary: Poll payment confirmation status
+      description: Checks local confirmation state for installment or order transactions and queries Selcom if still pending.
+      parameters:
+        - name: order_id
+          in: query
+          required: false
+          schema:
+            type: string
+          example: INST-PAY-8013-7015-1797413765
+        - name: reference
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [auto, installment, order]
+            default: auto
+      responses:
+        "200":
+          description: Payment status payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentStatusResponse"
+        "400":
+          description: Missing order ID
+
+  /apis/verify_payment.php:
+    post:
+      tags: [Payment Status & Verification]
+      summary: Admin pending payment queue and manual verification
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [getPending, verifyPayment]
+                payment_id:
+                  type: integer
+                  description: Required when `action=verifyPayment`
+                reference:
+                  type: string
+                notes:
+                  type: string
+      responses:
+        "200":
+          description: Pending payments list or verification result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardResponse"
+        "403":
+          description: Admin access required
+
+  /apis/system_api.php:
+    get:
+      tags: [System]
+      summary: Poll unread notifications and session lifetime
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [poll]
+            default: poll
+      responses:
+        "200":
+          description: Notification and session state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  timestamp:
+                    type: integer
+                  notifications:
+                    type: object
+                    properties:
+                      unread:
+                        type: integer
+                  session:
+                    type: object
+                    properties:
+                      valid:
+                        type: boolean
+                      expires_in:
+                        type: integer
+        "401":
+          description: Unauthorized
+
+  /apis/sms.php:
+    post:
+      tags: [SMS]
+      summary: Send SMS or check SMS provider status
+      security:
+        - ApiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [send, sendTemplate, status]
+                phoneNumbers:
+                  oneOf:
+                    - type: string
+                    - type: array
+                      items:
+                        type: string
+                  example: ["255712345678"]
+                message:
+                  type: string
+                senderId:
+                  type: string
+                template:
+                  type: string
+                variables:
+                  type: object
+                  additionalProperties:
+                    type: string
+      responses:
+        "200":
+          description: SMS provider execution result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardResponse"
+        "401":
+          description: Invalid or missing API key
+
+  /webhook/selcom.php:
+    post:
+      tags: [Webhooks]
+      summary: Receive Selcom payment gateway webhook notifications
+      description: Thin idempotent webhook endpoint handled by `Core\Services\SelcomWebhookService` for installment and order payments.
+      security:
+        - WebhookToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SelcomWebhookPayload"
+      responses:
+        "200":
+          description: Webhook acknowledged (retry-safe)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  order_id:
+                    type: string
+                  flow_type:
+                    type: string
+                    enum: [installment, order]
+

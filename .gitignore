@@ -1,0 +1,29 @@
+# Secrets & local configuration
+core/config/database.php
+.env
+.env.*
+
+# Database dumps & backups
+*.sql
+backups/*
+!backups/.gitkeep
+
+# Logs & temporary files
+core/error_log.txt
+*.log
+*.bak
+*.tmp
+
+# Uploaded user/branding media (keep security .htaccess)
+uploads/*
+!uploads/.htaccess
+
+# Dependencies
+node_modules/
+vendor/
+
+# OS & server metadata
+desktop.ini
+.DS_Store
+Thumbs.db
+.well-known/

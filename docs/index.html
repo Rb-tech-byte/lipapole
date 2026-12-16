@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LipaPole API Documentation</title>
+    <link rel="icon" type="image/png" href="/lipapole/assets/img/favicon.png">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            background: #ffffff;
+        }
+        .docs-topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 24px;
+            background: #0F172A;
+            color: #F8FAFC;
+            border-bottom: 3px solid #FF7A00;
+        }
+        .docs-brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-weight: 800;
+            font-size: 15px;
+            letter-spacing: 0.3px;
+        }
+        .docs-brand span.badge {
+            background: rgba(255, 122, 0, 0.18);
+            color: #FF7A00;
+            border: 1px solid rgba(255, 122, 0, 0.35);
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .docs-actions {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .docs-actions a {
+            color: #CBD5E1;
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 600;
+            padding: 6px 12px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            transition: all 0.15s ease;
+        }
+        .docs-actions a:hover {
+            color: #FFFFFF;
+            border-color: #FF7A00;
+            background: rgba(255, 122, 0, 0.12);
+        }
+    </style>
+</head>
+<body>
+    <header class="docs-topbar">
+        <div class="docs-brand">
+            <span>LipaPole API Docs</span>
+            <span class="badge">OpenAPI 3.0.3 · Redoc</span>
+        </div>
+        <nav class="docs-actions">
+            <a href="/lipapole/docs/openapi.yaml" download="lipapole-openapi.yaml">Download OpenAPI YAML</a>
+            <a href="/lipapole/">Back to App</a>
+        </nav>
+    </header>
+
+    <div id="redoc-container"></div>
+
+    <script src="/lipapole/docs/redoc.standalone.js"></script>
+    <script>
+        Redoc.init('/lipapole/docs/openapi.yaml', {
+            theme: {
+                colors: {
+                    primary: {
+                        main: '#FF7A00'
+                    }
+                },
+                typography: {
+                    fontFamily: 'Inter, system-ui, sans-serif',
+                    headings: {
+                        fontFamily: 'Inter, system-ui, sans-serif'
+                    }
+                }
+            },
+            scrollYOffset: 0,
+            hideDownloadButton: false,
+            expandResponses: '200'
+        }, document.getElementById('redoc-container'));
+    </script>
+</body>
+</html>
+

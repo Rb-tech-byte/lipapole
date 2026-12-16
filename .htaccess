@@ -1,0 +1,77 @@
+# BEGIN LipaPole Rewrite
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /lipapole/
+    
+    # 0. Block sensitive internal directories before direct file check
+    RewriteRule ^(core|cron|backups|logs)(/|$) - [F,L]
+
+    # 1. Direct File/Directory Access
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+    
+    # 2. Clean URLs for Modules
+    RewriteRule ^dashboard/?$ modules/dashboard/index.php [L,QSA]
+    RewriteRule ^payments/?$ modules/payments/index.php [L,QSA]
+    RewriteRule ^installments/?$ modules/installments/list.php [L,QSA]
+    RewriteRule ^auth/login/?$ modules/auth/login.php [L,QSA]
+    RewriteRule ^auth/logout/?$ modules/auth/logout.php [L,QSA]
+    RewriteRule ^products/?$ modules/products/catalog.php [L,QSA]
+    RewriteRule ^staff/?$ modules/staff/index.php [L,QSA]
+    RewriteRule ^settings/?$ modules/settings/index.php [L,QSA]
+    RewriteRule ^reports/?$ modules/reports/index.php [L,QSA]
+    RewriteRule ^api-docs/?$ docs/index.html [L]
+    
+    # 4. API Gateway
+    RewriteRule ^api/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)/?$ apis/gateway.php?module=$1&action=$2 [L,QSA]
+    RewriteRule ^api/(.*)$ apis/gateway.php?path=$1 [L,QSA]
+    
+    # 5. Default Catch-all
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^(.*)$ index.php?url=$1 [QSA,L]
+</IfModule>
+# END LipaPole Rewrite
+
+# PHP Settings - May not work on all shared hosting
+<IfModule mod_php.c>
+    php_value display_errors Off
+    php_value log_errors On
+    php_value error_log logs/php_errors.log
+</IfModule>
+
+# Apache 2.4 Security (use 2.2 syntax if your server uses Apache 2.2)
+<IfModule mod_autoindex.c>
+    Options -Indexes
+</IfModule>
+
+# Deny access to sensitive files - Apache 2.4 syntax
+<IfModule mod_authz_core.c>
+    <FilesMatch "^\.">
+        Require all denied
+    </FilesMatch>
+    <FilesMatch "(\.sql|\.log|\.ini|\.sh|\.bat|\.bak|error_log\.txt)$">
+        Require all denied
+    </FilesMatch>
+</IfModule>
+
+# Apache 2.2 fallback (for older servers)
+<IfModule !mod_authz_core.c>
+    <IfModule mod_authz_host.c>
+        <FilesMatch "^\.">
+            Order allow,deny
+            Deny from all
+        </FilesMatch>
+        <FilesMatch "(\.sql|\.log|\.ini|\.sh|\.bat|\.bak|error_log\.txt)$">
+            Order allow,deny
+            Deny from all
+        </FilesMatch>
+    </IfModule>
+</IfModule>
+
+# cPanel EasyApache handler disabled for local WAMP:
+# <IfModule mime_module>
+#   AddHandler application/x-httpd-ea-php83 .php .php8 .phtml
+# </IfModule>
+
