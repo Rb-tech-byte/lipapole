@@ -8,6 +8,13 @@ let lastPlansJson = null;
 const Installments = {
     init: function(isAdmin) {
         this.isAdmin = isAdmin;
+        $(document).off('click.instMob').on('click.instMob', '.js-recheck-mob', function() {
+            const oid = $(this).data('orderId');
+            if (oid) Installments.recheckMobile(String(oid));
+        }).on('click.instMob', '.js-cancel-mob', function() {
+            const oid = $(this).data('orderId');
+            if (oid) Installments.cancelPendingMobile(String(oid));
+        });
         this.loadPlans();
     },
 
@@ -62,7 +69,9 @@ const Installments = {
         const total = plans.length;
         const active = plans.filter(x => x.plan_status === 'active').length;
         const collected = plans.reduce((a, b) => a + Number(b.paid_total || 0), 0);
-        const outstanding = plans.filter(x => x.plan_status !== 'canceled').reduce((a, b) => a + Number(b.remaining_amount || 0), 0);
+        const outstanding = plans
+            .filter(x => ['active', 'near_expiry', 'expired'].includes(x.plan_status))
+            .reduce((a, b) => a + Number(b.remaining_amount || 0), 0);
         
         $('#kTotalPlans').text(total);
         $('#kActivePlans').text(active);
@@ -93,8 +102,16 @@ const Installments = {
         const html = plans.map(p => {
             const canPay = ['active', 'pending', 'near_expiry', 'expired'].includes(p.plan_status);
             const remaining = Number(p.remaining_amount || 0);
+            const paidTotal = Number(p.paid_total || 0);
             const isPaidOff = remaining <= 0;
             const progress = Math.max(0, Math.min(100, Number(p.progress_percent || 0)));
+            const awaitingVerif = Number(p.awaiting_verification_count || 0);
+            const unconfirmedMob = Number(p.unconfirmed_mobile_count || 0);
+            const unconfirmedMobAmt = Number(p.unconfirmed_mobile_amount || 0);
+            const pendingOrderId = p.latest_pending_order_id || '';
+            const statusLabel = (p.plan_status === 'pending' && paidTotal <= 0)
+                ? 'Awaiting Deposit'
+                : p.plan_status.replace('_', ' ');
             
             return `
             <div class="plan-card">
@@ -104,8 +121,8 @@ const Installments = {
                         <div class="pid">Plan #${p.plan_id}</div>
                     </div>
                     <div style="display:flex; flex-direction:column; align-items:flex-end; gap:4px;">
-                        <span class="pill pill-${p.plan_status}">${p.plan_status.replace('_', ' ')}</span>
-                        ${p.pending_payment_count > 0 ? `<span class="pill pill-pending" style="font-size:9px; background:#FEF3C7; color:#B45309; border:1px solid #FCD34D;"><i class="fas fa-clock"></i> Verification Pending</span>` : ''}
+                        <span class="pill pill-${this.esc(p.plan_status)}">${this.esc(statusLabel)}</span>
+                        ${awaitingVerif > 0 ? `<span class="pill pill-pending" style="font-size:9px; background:#FEF3C7; color:#B45309; border:1px solid #FCD34D;"><i class="fas fa-clock"></i> Admin Verification Pending</span>` : ''}
                     </div>
                 </div>
                 
@@ -121,14 +138,25 @@ const Installments = {
                 
                 <div class="amounts">
                     <div class="amt">
-                        <span class="lbl">Paid</span>
-                        <span class="val paid">${this.formatMoney(p.paid_total)}</span>
+                        <span class="lbl">Verified Paid</span>
+                        <span class="val paid">${this.formatMoney(paidTotal)}</span>
                     </div>
                     <div class="amt">
                         <span class="lbl">Remaining</span>
                         <span class="val remaining">${this.formatMoney(remaining)}</span>
                     </div>
                 </div>
+
+                ${unconfirmedMob > 0 ? `
+                <div style="background:#FFFBEB;border:1px solid #FCD34D;border-radius:12px;padding:10px 12px;font-size:12px;color:#92400E;">
+                    <div style="font-weight:700;margin-bottom:4px;"><i class="fas fa-exclamation-triangle" style="color:#D97706;"></i> Unpaid Mobile Request (${this.formatMoney(unconfirmedMobAmt)})</div>
+                    <div style="font-size:11px;line-height:1.4;margin-bottom:${pendingOrderId ? '8px' : '0'};">Not paid yet — your balance will only update after PIN approval and confirmation.</div>
+                    ${pendingOrderId ? `
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                        <button type="button" class="js-recheck-mob" data-order-id="${this.esc(pendingOrderId)}" style="background:#D97706;color:#fff;border:none;border-radius:8px;padding:5px 10px;font-size:11px;font-weight:700;cursor:pointer;"><i class="fas fa-sync-alt"></i> Check Status</button>
+                        <button type="button" class="js-cancel-mob" data-order-id="${this.esc(pendingOrderId)}" style="background:#fff;color:#B45309;border:1px solid #F59E0B;border-radius:8px;padding:5px 10px;font-size:11px;font-weight:700;cursor:pointer;"><i class="fas fa-times"></i> Cancel Attempt</button>
+                    </div>` : ''}
+                </div>` : ''}
                 
                 <div class="actions">
                     ${isPaidOff ? `
@@ -179,6 +207,54 @@ const Installments = {
     
     pay: function(id) {
         window.location.href = '../payments/make_payment.php?plan_id=' + id;
+    },
+
+    recheckMobile: function(orderId) {
+        ERP.showLoader();
+        ERP.ajax({
+            url: ERP.baseUrl + 'apis/gateway.php?module=installments&action=recheckPayment',
+            data: { order_id: orderId },
+            success: (res) => {
+                ERP.hideLoader();
+                if (res && res.success && res.payment_state && res.payment_state.is_success) {
+                    ERP.notify('Payment Confirmed!', 'Your mobile payment has been verified and added to your plan.', 'success');
+                } else if (res && res.success && res.payment_state && res.payment_state.is_failed) {
+                    ERP.notify('Payment Not Completed', 'The mobile payment failed or was cancelled. 0 Tsh was added.', 'error');
+                } else {
+                    ERP.notify('Not Paid Yet', 'The mobile network has not confirmed payment yet. 0 Tsh has been added to your balance.', 'warning');
+                }
+                this.loadPlans();
+            }
+        });
+    },
+
+    cancelPendingMobile: function(orderId) {
+        Swal.fire({
+            title: 'Cancel Unpaid Payment Attempt?',
+            text: 'We will check once with Selcom first; if unpaid, this pending attempt will be cancelled without affecting your plan.',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#d33',
+            confirmButtonText: 'Yes, Cancel Attempt'
+        }).then((r) => {
+            if (!r.isConfirmed) return;
+            ERP.showLoader();
+            ERP.ajax({
+                url: ERP.baseUrl + 'apis/gateway.php?module=installments&action=cancelPendingPayment',
+                data: { order_id: orderId },
+                success: (res) => {
+                    ERP.hideLoader();
+                    if (res && res.already_paid) {
+                        ERP.notify('Already Paid', res.message || 'Payment was confirmed by the network.', 'success');
+                    } else if (res && res.success) {
+                        ERP.toast(res.message || 'Unpaid attempt cancelled');
+                    } else {
+                        ERP.notify('Error', (res && res.message) || 'Could not cancel attempt', 'error');
+                    }
+                    this.loadPlans();
+                }
+            });
+        });
     },
 
     showSchedule: function(id) {

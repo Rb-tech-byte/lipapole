@@ -183,9 +183,15 @@ class SelcomService {
             );
         } elseif ($mode === 'order_status') {
             if ($paymentStatus !== '') {
-                $isSuccess = in_array($paymentStatus, $paidStatuses, true) && !in_array($apiResult, $failedStatuses, true);
+                $isSuccess = in_array($paymentStatus, $paidStatuses, true)
+                    && !in_array($apiResult, $failedStatuses, true)
+                    && ($code === '' || $code === '000');
                 $isPending = !$isSuccess && in_array($paymentStatus, $pendingStatuses, true);
-                $isFailed = !$isSuccess && !$isPending && in_array($paymentStatus, $failedStatuses, true);
+                $isFailed = !$isSuccess && !$isPending && (
+                    in_array($paymentStatus, $failedStatuses, true)
+                    || in_array($apiResult, $failedStatuses, true)
+                    || ($code !== '' && $code !== '000')
+                );
             } else {
                 $isSuccess = false;
                 $isFailed = in_array($apiResult, $failedStatuses, true)

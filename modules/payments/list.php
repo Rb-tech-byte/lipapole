@@ -1151,7 +1151,7 @@ $csrf_token = generateCSRFToken();
         var total    = data.length;
         var sumAmt   = paidRows.reduce(function(acc, r) { return acc + Number(r.amount || 0); }, 0);
 
-        document.getElementById('sumCount').textContent  = total;
+        document.getElementById('sumCount').textContent  = paidRows.length + ' paid (' + total + ' total)';
         document.getElementById('sumAmount').textContent = cur + ' ' + sumAmt.toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
         document.getElementById('summaryBar').style.display = 'flex';
@@ -1168,11 +1168,31 @@ $csrf_token = generateCSRFToken();
         }
 
         var html = data.map(function(row) {
-            var valStatus = row.payment_status || 'paid';
+            var valStatus = row.payment_status || 'pending';
             var cls = 'status-pill ';
-            if (valStatus === 'paid') cls += 'status-active';
-            else if (valStatus === 'awaiting_verification') cls += 'status-paused';
-            else if (valStatus === 'refunded') cls += 'status-canceled';
+            var amtStyle = 'color:#64748b;';
+            var statusLabel = valStatus;
+            if (valStatus === 'paid') {
+                cls += 'status-active';
+                amtStyle = 'color:#10b981;';
+                statusLabel = 'Paid';
+            } else if (valStatus === 'awaiting_verification') {
+                cls += 'status-paused';
+                amtStyle = 'color:#d97706;';
+                statusLabel = 'Awaiting Verification';
+            } else if (valStatus === 'pending') {
+                cls += 'status-paused';
+                amtStyle = 'color:#64748b;';
+                statusLabel = 'Not Paid (Pending)';
+            } else if (valStatus === 'failed') {
+                cls += 'status-canceled';
+                amtStyle = 'color:#dc2626;text-decoration:line-through;';
+                statusLabel = 'Failed / Unpaid';
+            } else if (valStatus === 'refunded') {
+                cls += 'status-canceled';
+                amtStyle = 'color:#64748b;';
+                statusLabel = 'Refunded';
+            }
 
             var btns = '';
             if (IS_ADMIN) {
@@ -1194,7 +1214,7 @@ $csrf_token = generateCSRFToken();
                     <div>
                         <h3 class="plan-title">${escHtml(row.member_name)}</h3>
                         <div class="plan-meta">
-                            <span class="${cls}">${escHtml(valStatus)}</span>
+                            <span class="${cls}">${escHtml(statusLabel)}</span>
                             <span>•</span>
                             <span style="color:#FF7A00;">${escHtml(row.invoice_no)}</span>
                         </div>
@@ -1204,7 +1224,7 @@ $csrf_token = generateCSRFToken();
                 <div class="plan-stats">
                     <div class="stat-box">
                         <div class="label">Amount</div>
-                        <div class="value" style="color:#10b981;">${currency} ${parseFloat(row.amount).toLocaleString('en', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</div>
+                        <div class="value" style="${amtStyle}">${currency} ${parseFloat(row.amount).toLocaleString('en', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</div>
                     </div>
                     <div class="stat-box">
                         <div class="label">Method</div>

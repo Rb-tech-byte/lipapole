@@ -66,14 +66,36 @@ switch ($action) {
             $row['remaining_amount'] = max(0.0, round($totalAmt - $row['paid_total'], 2));
             $row['progress_percent'] = $totalAmt > 0 ? min(100, max(0, (int)round(($row['paid_total'] / $totalAmt) * 100))) : 0;
             
-            // Check for payments awaiting verification
-            $stmt_pending = $conn->prepare("SELECT COUNT(*) FROM installment_plan_payments WHERE plan_id = ? AND payment_status IN ('pending', 'awaiting_verification')");
-            $stmt_pending->bind_param("i", $row['plan_id']);
-            $stmt_pending->execute();
-            $stmt_pending->bind_result($pending_count);
-            $stmt_pending->fetch();
-            $stmt_pending->close();
-            $row['pending_payment_count'] = (int)$pending_count;
+            // Separate manual awaiting_verification from unconfirmed mobile 'pending' pushes
+            $stmt_verif = $conn->prepare("SELECT COUNT(*) FROM installment_plan_payments WHERE plan_id = ? AND payment_status = 'awaiting_verification'");
+            $stmt_verif->bind_param("i", $row['plan_id']);
+            $stmt_verif->execute();
+            $stmt_verif->bind_result($awaiting_verif_count);
+            $stmt_verif->fetch();
+            $stmt_verif->close();
+
+            $stmt_mob = $conn->prepare("SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM installment_plan_payments WHERE plan_id = ? AND payment_status = 'pending'");
+            $stmt_mob->bind_param("i", $row['plan_id']);
+            $stmt_mob->execute();
+            $stmt_mob->bind_result($unconfirmed_mob_count, $unconfirmed_mob_amount);
+            $stmt_mob->fetch();
+            $stmt_mob->close();
+
+            $latest_pending_order_id = null;
+            if ((int)$unconfirmed_mob_count > 0) {
+                $stmt_ref = $conn->prepare("SELECT COALESCE(selcom_order_id, transaction_reference) FROM installment_plan_payments WHERE plan_id = ? AND payment_status = 'pending' ORDER BY payment_id DESC LIMIT 1");
+                $stmt_ref->bind_param("i", $row['plan_id']);
+                $stmt_ref->execute();
+                $stmt_ref->bind_result($latest_pending_order_id);
+                $stmt_ref->fetch();
+                $stmt_ref->close();
+            }
+
+            $row['awaiting_verification_count'] = (int)$awaiting_verif_count;
+            $row['pending_payment_count'] = (int)$awaiting_verif_count;
+            $row['unconfirmed_mobile_count'] = (int)$unconfirmed_mob_count;
+            $row['unconfirmed_mobile_amount'] = round((float)($unconfirmed_mob_amount ?? 0), 2);
+            $row['latest_pending_order_id'] = $latest_pending_order_id ?: null;
 
             // Get all products for this plan
             $stmt_products = $conn->prepare("SELECT pp.product_id, pr.product_name, pr.selling_price, pp.quantity 
@@ -655,6 +677,21 @@ switch ($action) {
             break;
         }
         $planId = (int)$payment['plan_id'];
+
+        if ($payment['payment_status'] === 'paid') {
+            echo json_encode([
+                'success' => true,
+                'already_paid' => true,
+                'local_status' => 'paid',
+                'payment_state' => [
+                    'is_success' => true,
+                    'is_pending' => false,
+                    'is_failed' => false,
+                    'payment_status' => 'COMPLETED'
+                ]
+            ]);
+            break;
+        }
         
         $selcom = new \Core\SelcomService();
         if (!$selcom->isConfigured()) {
@@ -670,6 +707,7 @@ switch ($action) {
         
         $statusData = is_array($status['data'] ?? null) ? $status['data'] : [];
         $statusInfo = $status['payment_state'] ?? $selcom->parseGatewayStatus($statusData, 'order_status');
+        $localStatus = $payment['payment_status'];
         
         if ($statusInfo['is_success']) {
             $paymentId = (int)$payment['payment_id'];
@@ -702,6 +740,7 @@ switch ($action) {
                 $txUpd->execute();
                 $txUpd->close();
                 $conn->commit();
+                $localStatus = 'paid';
 
                 if ($changed) {
                     (new ReceiptService($conn))->generateInstallmentReceipt($paymentId);
@@ -726,12 +765,134 @@ switch ($action) {
             $txFail->bind_param("s", $orderId);
             $txFail->execute();
             $txFail->close();
+            $localStatus = 'failed';
         }
         
         echo json_encode([
             'success' => true,
+            'local_status' => $localStatus,
             'payment_state' => $statusInfo,
             'status_data' => $statusData
+        ]);
+        break;
+
+    case 'cancelPendingPayment':
+        $orderId = trim((string)($_POST['order_id'] ?? ''));
+        if ($orderId === '') {
+            echo json_encode(['success' => false, 'message' => 'Missing payment order reference']);
+            break;
+        }
+
+        $paymentStmt = $conn->prepare(
+            "SELECT ipp.payment_id, ipp.plan_id, ipp.payment_status, ipp.payment_data, ip.user_id
+             FROM installment_plan_payments ipp
+             JOIN installment_plans ip ON ip.plan_id = ipp.plan_id
+             WHERE ipp.transaction_reference = ? OR ipp.selcom_order_id = ?
+             LIMIT 1"
+        );
+        $paymentStmt->bind_param("ss", $orderId, $orderId);
+        $paymentStmt->execute();
+        $payment = $paymentStmt->get_result()->fetch_assoc();
+        $paymentStmt->close();
+
+        if (!$payment) {
+            echo json_encode(['success' => false, 'message' => 'Payment record not found']);
+            break;
+        }
+        if (!OwnershipValidator::isElevated() && (int)$payment['user_id'] !== (int)$_SESSION['user_id']) {
+            echo json_encode(['success' => false, 'message' => 'Forbidden']);
+            break;
+        }
+
+        if ($payment['payment_status'] === 'paid') {
+            echo json_encode(['success' => true, 'already_paid' => true, 'message' => 'This payment was already confirmed as paid.']);
+            break;
+        }
+
+        $planId = (int)$payment['plan_id'];
+        $paymentId = (int)$payment['payment_id'];
+        $selcom = new \Core\SelcomService();
+
+        // Check Selcom before cancelling so confirmed payments are never discarded
+        if ($payment['payment_status'] === 'pending' && $selcom->isConfigured()) {
+            $status = $selcom->checkTransactionStatus($orderId);
+            if (!empty($status['success'])) {
+                $statusData = is_array($status['data'] ?? null) ? $status['data'] : [];
+                $statusInfo = $status['payment_state'] ?? $selcom->parseGatewayStatus($statusData, 'order_status');
+                if (!empty($statusInfo['is_success'])) {
+                    $transid = $status['transid'] ?? null;
+                    $reference = $status['reference'] ?? null;
+                    $updatedJson = $appendEventJson($payment['payment_data'] ?? null, 'order_status_before_cancel', $statusData);
+                    $conn->begin_transaction();
+                    try {
+                        $updPay = $conn->prepare(
+                            "UPDATE installment_plan_payments
+                             SET payment_status = 'paid',
+                                 verified_at = COALESCE(verified_at, NOW()),
+                                 selcom_transid = COALESCE(?, selcom_transid),
+                                 selcom_reference = COALESCE(?, selcom_reference),
+                                 payment_data = ?
+                             WHERE payment_id = ? AND payment_status != 'paid'"
+                        );
+                        $updPay->bind_param("sssi", $transid, $reference, $updatedJson, $paymentId);
+                        $updPay->execute();
+                        $changed = $updPay->affected_rows > 0;
+                        $updPay->close();
+                        if ($changed) {
+                            $paymentService->recalculatePlanStatus($planId);
+                        }
+                        $txUpd = $conn->prepare("UPDATE selcom_transactions SET payment_status = 'COMPLETED', processing_status = 'processed', processed_at = COALESCE(processed_at, NOW()), transid = COALESCE(?, transid), reference = COALESCE(?, reference) WHERE order_id = ?");
+                        $txUpd->bind_param("sss", $transid, $reference, $orderId);
+                        $txUpd->execute();
+                        $txUpd->close();
+                        $conn->commit();
+                        if ($changed) {
+                            (new ReceiptService($conn))->generateInstallmentReceipt($paymentId);
+                        }
+                    } catch (\Throwable $e) {
+                        $conn->rollback();
+                        throw $e;
+                    }
+                    echo json_encode([
+                        'success' => true,
+                        'already_paid' => true,
+                        'payment_state' => $statusInfo,
+                        'message' => 'Payment was actually confirmed by the network and has been applied.'
+                    ]);
+                    break;
+                }
+            }
+        }
+
+        $cancelNote = 'Cancelled / not completed on mobile';
+        $updatedJson = $appendEventJson($payment['payment_data'] ?? null, 'manual_cancel', ['cancelled_at' => date('c'), 'by_user_id' => (int)$_SESSION['user_id']]);
+        $updFail = $conn->prepare(
+            "UPDATE installment_plan_payments
+             SET payment_status = 'failed',
+                 notes = COALESCE(NULLIF(notes, ''), ?),
+                 payment_data = ?
+             WHERE payment_id = ? AND payment_status = 'pending'"
+        );
+        $updFail->bind_param("ssi", $cancelNote, $updatedJson, $paymentId);
+        $updFail->execute();
+        $updFail->close();
+
+        $txFail = $conn->prepare("UPDATE selcom_transactions SET payment_status = 'CANCELLED', processing_status = 'failed', processed_at = COALESCE(processed_at, NOW()) WHERE order_id = ? AND payment_status != 'COMPLETED'");
+        $txFail->bind_param("s", $orderId);
+        $txFail->execute();
+        $txFail->close();
+
+        if ($selcom->isConfigured()) {
+            try {
+                $selcom->cancelOrder(['order_id' => $orderId]);
+            } catch (\Throwable $ignored) {
+            }
+        }
+
+        echo json_encode([
+            'success' => true,
+            'cancelled' => true,
+            'message' => 'Unpaid payment attempt cancelled. No amount was added to your balance.'
         ]);
         break;
     

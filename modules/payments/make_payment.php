@@ -631,38 +631,37 @@ $csrfToken = generateCSRFToken();
 
         function showPaymentPending(phone, amount, orderId) {
             let html = '<div style="text-align:left;">';
-            html += '<p style="color:#059669;font-size:16px;margin-bottom:15px;"><i class="fas fa-mobile-alt" style="margin-right:8px;"></i><strong>Mobile Payment Initiated</strong></p>';
+            html += '<p style="color:#b45309;font-size:15px;margin-bottom:15px;"><i class="fas fa-clock" style="margin-right:8px;"></i><strong>Waiting for Your Mobile Approval (Not Paid Yet)</strong></p>';
             
-            html += '<div style="background:#d1fae5;border:1px solid #10b981;border-radius:12px;padding:18px;margin:15px 0;">';
+            html += '<div style="background:#fef3c7;border:1px solid #f59e0b;border-radius:12px;padding:18px;margin:15px 0;">';
             html += '<div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">';
-            html += '<i class="fas fa-bell" style="color:#10b981;font-size:24px;"></i>';
-            html += '<div><strong style="color:#059669;">Check your phone!</strong><br>';
-            html += '<span style="font-size:14px;color:#047857;">Payment request sent to <strong>' + escHtml(phone) + '</strong></span></div>';
+            html += '<i class="fas fa-mobile-alt" style="color:#d97706;font-size:24px;"></i>';
+            html += '<div><strong style="color:#92400e;">Check your phone!</strong><br>';
+            html += '<span style="font-size:14px;color:#78350f;">Payment prompt sent to <strong>' + escHtml(phone) + '</strong></span></div>';
             html += '</div>';
-            html += '<p style="margin:10px 0 0;font-size:14px;color:#065f46;">Please approve the payment prompt on your phone to complete this transaction.</p>';
+            html += '<p style="margin:10px 0 0;font-size:14px;color:#78350f;">Enter your mobile money PIN on your phone to approve this payment.</p>';
             html += '</div>';
             
-            html += '<div style="background:#fef3c7;border:1px solid #f59e0b;border-radius:12px;padding:15px;margin:15px 0;font-size:14px;">';
-            html += '<i class="fas fa-info-circle" style="color:#f59e0b;margin-right:8px;"></i>';
-            html += '<strong>What happens next?</strong><br>';
-            html += 'Once you approve the payment on your phone, your payment will be <strong>automatically verified</strong> within seconds. No admin verification needed for mobile payments!';
+            html += '<div style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:12px;padding:15px;margin:15px 0;font-size:13px;color:#334155;">';
+            html += '<i class="fas fa-shield-alt" style="color:#0f172a;margin-right:8px;"></i>';
+            html += '<strong>Not Paid Yet:</strong> No money has been added to your plan balance. Your balance will update only after Selcom confirms your PIN payment.';
             html += '</div>';
             
             html += '<div style="text-align:center;margin-top:20px;padding:15px;background:#f8fafc;border-radius:10px;">';
-            html += '<p style="font-size:13px;color:#64748b;margin:0;">Amount: <strong style="color:#FF7A00;font-size:18px;">' + Number(amount).toLocaleString() + ' Tsh</strong></p>';
+            html += '<p style="font-size:13px;color:#64748b;margin:0;">Requested Amount: <strong style="color:#FF7A00;font-size:18px;">' + Number(amount).toLocaleString() + ' Tsh</strong></p>';
             html += '</div>';
             
             html += '</div>';
             
             Swal.fire({
-                title: 'Mobile Payment Initiated',
+                title: 'Approve on Your Phone (Not Paid Yet)',
                 html: html,
-                icon: 'success',
+                icon: 'warning',
                 showConfirmButton: true,
-                confirmButtonText: '<i class="fas fa-check-circle"></i> I\'ve Paid - Check Status',
+                confirmButtonText: '<i class="fas fa-sync-alt"></i> Check Payment Status',
                 showCancelButton: true,
-                cancelButtonText: '<i class="fas fa-arrow-left"></i> Back to Plans',
-                confirmButtonColor: '#10b981',
+                cancelButtonText: '<i class="fas fa-times"></i> Cancel Unpaid Attempt',
+                confirmButtonColor: '#FF7A00',
                 cancelButtonColor: '#64748b',
                 allowOutsideClick: false,
                 width: '500px'
@@ -670,7 +669,7 @@ $csrfToken = generateCSRFToken();
                 if (result.isConfirmed) {
                     checkPaymentStatus(orderId);
                 } else {
-                    window.location.href = planId > 0 ? '../installments/' : './';
+                    cancelPendingAttempt(orderId);
                 }
             });
             
@@ -678,6 +677,48 @@ $csrfToken = generateCSRFToken();
             if (orderId) {
                 pollPaymentStatus(orderId, 0);
             }
+        }
+
+        function cancelPendingAttempt(orderId) {
+            if (activePollTimer) {
+                clearTimeout(activePollTimer);
+                activePollTimer = null;
+            }
+            if (!orderId) {
+                window.location.href = planId > 0 ? '../installments/' : './';
+                return;
+            }
+            Swal.fire({
+                title: 'Cancelling attempt...',
+                html: '<i class="fas fa-spinner fa-spin" style="font-size:36px;color:#FF7A00;"></i>',
+                allowOutsideClick: false,
+                showConfirmButton: false
+            });
+            $.post(API_BASE + '?module=installments&action=cancelPendingPayment', {
+                order_id: orderId
+            }, function(r) {
+                if (r && r.already_paid) {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Payment Already Confirmed!',
+                        text: r.message || 'Your payment was confirmed by the mobile network and applied to your plan.',
+                        confirmButtonColor: '#10b981'
+                    }).then(() => {
+                        window.location.href = planId > 0 ? '../installments/' : './';
+                    });
+                } else {
+                    Swal.fire({
+                        icon: 'info',
+                        title: 'Payment Attempt Cancelled',
+                        text: (r && r.message) || 'No money was added to your plan balance.',
+                        confirmButtonColor: '#FF7A00'
+                    }).then(() => {
+                        window.location.href = planId > 0 ? '../installments/' : './';
+                    });
+                }
+            }, 'json').fail(function() {
+                window.location.href = planId > 0 ? '../installments/' : './';
+            });
         }
 
         function pollPaymentStatus(orderId, attempts) {
@@ -767,28 +808,37 @@ $csrfToken = generateCSRFToken();
                 } else if (r.success && r.payment_state && r.payment_state.is_failed) {
                     Swal.fire({
                         icon: 'error',
-                        title: 'Payment Failed',
-                        text: 'Your mobile money payment failed or was cancelled. Please try again.',
+                        title: 'Payment Failed / Cancelled',
+                        text: 'Your mobile money payment failed or was cancelled. 0 Tsh was added to your balance.',
                         confirmButtonColor: '#ef4444'
                     }).then(() => {
                         window.location.href = planId > 0 ? '../installments/' : './';
                     });
                 } else {
                     Swal.fire({
-                        icon: 'info',
-                        title: 'Still Processing',
-                        html: '<p>Your payment is still awaiting confirmation from the mobile network.</p><p style="color:#64748b;font-size:13px;">If you already approved on your phone, please wait 1-2 minutes.</p>',
-                        confirmButtonText: 'OK',
-                        confirmButtonColor: '#FF7A00'
-                    }).then(() => {
-                        window.location.href = planId > 0 ? '../installments/' : './';
+                        icon: 'warning',
+                        title: 'Payment Not Received Yet',
+                        html: '<p>The mobile network has <strong>NOT</strong> confirmed payment yet.</p><p style="color:#64748b;font-size:13px;"><strong>0 Tsh</strong> has been added to your plan balance. Approve the PIN prompt on your phone, then click Check Again — or cancel this unpaid attempt.</p>',
+                        showConfirmButton: true,
+                        confirmButtonText: '<i class="fas fa-sync-alt"></i> Check Again',
+                        showCancelButton: true,
+                        cancelButtonText: '<i class="fas fa-times"></i> Cancel Unpaid Attempt',
+                        confirmButtonColor: '#FF7A00',
+                        cancelButtonColor: '#64748b',
+                        allowOutsideClick: false
+                    }).then((res) => {
+                        if (res.isConfirmed) {
+                            checkPaymentStatus(orderId);
+                        } else {
+                            cancelPendingAttempt(orderId);
+                        }
                     });
                 }
             }, 'json').fail(function() {
                 Swal.fire({
                     icon: 'warning',
                     title: 'Status Check Unavailable',
-                    text: 'Could not reach payment server right now. Please check your plans page in a moment.',
+                    text: 'Could not reach payment server right now. 0 Tsh has been added until verified.',
                     confirmButtonColor: '#FF7A00'
                 }).then(() => {
                     window.location.href = planId > 0 ? '../installments/' : './';

@@ -115,7 +115,9 @@ ob_start();
         $('#kTotal').text(data.length);
         $('#kActive').text(data.filter(p => p.plan_status === 'active').length);
         const collected = data.reduce((a, b) => a + Number(b.paid_total || 0), 0);
-        const outstanding = data.filter(p => p.plan_status !== 'canceled').reduce((a, b) => a + Number(b.remaining_amount || 0), 0);
+        const outstanding = data
+            .filter(p => ['active', 'near_expiry', 'expired'].includes(p.plan_status))
+            .reduce((a, b) => a + Number(b.remaining_amount || 0), 0);
         $('#kCollected').text(collected.toLocaleString() + ' ' + esc(curr));
         $('#kOutstanding').text(outstanding.toLocaleString() + ' ' + esc(curr));
     }

@@ -38,8 +38,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'getUserStats') {
         "SELECT 
             COUNT(*) as total_plans,
             SUM(CASE WHEN plan_status = 'active' THEN 1 ELSE 0 END) as active_plans,
-            SUM(CASE WHEN plan_status != 'canceled' THEN total_amount ELSE 0 END) as total_plan_value,
-            SUM(CASE WHEN plan_status != 'canceled' THEN initial_deposit_amount ELSE 0 END) as total_deposits
+            SUM(CASE WHEN plan_status IN ('active', 'near_expiry', 'expired', 'completed') THEN total_amount ELSE 0 END) as total_plan_value,
+            SUM(CASE WHEN plan_status IN ('active', 'near_expiry', 'expired', 'completed') THEN initial_deposit_amount ELSE 0 END) as total_deposits
          FROM installment_plans 
          WHERE user_id = ?"
     );
