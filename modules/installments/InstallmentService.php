@@ -15,16 +15,25 @@ use Core\Services\EmailService;
 use Core\Helpers\ErrorHelper;
 
 class InstallmentService {
+    public const MAX_ACTIVE_PLANS = 3;
+
+    /**
+     * Count active/open installment plans for a user
+     */
+    public function getActivePlanCount($userId): int {
+        $db = Database::getInstance();
+        $sql = "SELECT COUNT(*) as active_count FROM installment_plans WHERE user_id = ? AND plan_status IN ('pending', 'active', 'near_expiry')";
+        $res = $db->query($sql, [(int)$userId], "i");
+        $row = $res ? $res->fetch_assoc() : null;
+
+        return (int)($row['active_count'] ?? 0);
+    }
+
     /**
      * Check if a user is eligible for a new installment plan
      */
     public function isEligible($userId) {
-        $db = Database::getInstance();
-        $sql = "SELECT COUNT(*) as active_count FROM installment_plans WHERE user_id = ? AND plan_status IN ('pending', 'active', 'near_expiry')";
-        $res = $db->query($sql, [(int)$userId], "i");
-        $row = $res->fetch_assoc();
-        
-        return (int)($row['active_count'] ?? 0) === 0;
+        return $this->getActivePlanCount($userId) < self::MAX_ACTIVE_PLANS;
     }
 
     /**
@@ -98,6 +107,28 @@ class InstallmentService {
 
         $conn->begin_transaction();
         try {
+            // Lock user row to serialize concurrent plan creation requests
+            $lockStmt = $conn->prepare("SELECT user_id FROM users WHERE user_id = ? FOR UPDATE");
+            $lockStmt->bind_param("i", $userId);
+            $lockStmt->execute();
+            $lockStmt->close();
+
+            if (empty($data['bypass_limit']) && !OwnershipValidator::isElevated()) {
+                $cntStmt = $conn->prepare("SELECT COUNT(*) AS active_count FROM installment_plans WHERE user_id = ? AND plan_status IN ('pending', 'active', 'near_expiry')");
+                $cntStmt->bind_param("i", $userId);
+                $cntStmt->execute();
+                $cntRow = $cntStmt->get_result()->fetch_assoc();
+                $cntStmt->close();
+
+                if ((int)($cntRow['active_count'] ?? 0) >= self::MAX_ACTIVE_PLANS) {
+                    $conn->rollback();
+                    return [
+                        'success' => false,
+                        'message' => 'You have reached the maximum limit of ' . self::MAX_ACTIVE_PLANS . ' active installment plans. Please complete or settle one before starting a new plan.'
+                    ];
+                }
+            }
+
             $sql = "INSERT INTO installment_plans (user_id, product_id, product_name, total_amount, initial_deposit_percent, initial_deposit_amount, monthly_amount, start_date, end_date, plan_status, created_by) 
                     VALUES (?, ?, ?, ?, 30.00, ?, ?, ?, ?, ?, ?)";
             

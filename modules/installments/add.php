@@ -17,9 +17,11 @@ if (!hasPermission('apply_installments') && !hasPermission('view_installments') 
 }
 
 $service = new \Modules\Installments\InstallmentService();
-$hasActive = !$service->isEligible($user_id);
-if ($hasActive && hasPermission('view_dashboard_admin')) {
-    $hasActive = false; // Admins can create multiple
+$maxActivePlans = \Modules\Installments\InstallmentService::MAX_ACTIVE_PLANS;
+$activePlanCount = $service->getActivePlanCount($user_id);
+$hasReachedPlanLimit = !$service->isEligible($user_id);
+if ($hasReachedPlanLimit && hasPermission('view_dashboard_admin')) {
+    $hasReachedPlanLimit = false; // Admins can create unlimited plans
 }
 
 $prefProduct = (int)($_GET['product_id'] ?? 0);
@@ -230,15 +232,15 @@ $csrf_token = generateCSRFToken();
 
         <div class="wizard-wrap">
             <div class="panel">
-                <?php if ($hasActive): ?>
+                <?php if ($hasReachedPlanLimit): ?>
                 <div class="rules-banner" style="background:#fee2e2; border-left-color:#ef4444; color:#991b1b;">
                     <i class="fas fa-exclamation-triangle" style="margin-right:8px;color:#ef4444;"></i>
-                    <strong>Action Required:</strong> You already have an active installment plan. Our policy allows only <strong>one active plan at a time</strong>. Please complete or settle your current plan before starting a new one.
+                    <strong>Action Required:</strong> You currently have <strong><?php echo (int)$activePlanCount; ?> of <?php echo (int)$maxActivePlans; ?></strong> active installment plans. Our policy allows up to <strong><?php echo (int)$maxActivePlans; ?> active plans at a time</strong>. Please complete or settle an existing plan before starting a new one.
                 </div>
                 <?php else: ?>
                 <div class="rules-banner">
                     <i class="fas fa-info-circle" style="margin-right:8px;color:#FF7A00;"></i>
-                    <strong>Standard Policy:</strong> 30% initial deposit at plan creation, remaining balance to be cleared within 3 months. Cancellation refund applies a 15% administrative penalty.
+                    <strong>Standard Policy:</strong> 30% initial deposit at plan creation, remaining balance to be cleared within 3 months. Clients may hold up to <strong><?php echo (int)$maxActivePlans; ?> active plans</strong> at a time<?php if (!hasPermission('view_dashboard_admin')): ?> (currently using <strong><?php echo (int)$activePlanCount; ?> of <?php echo (int)$maxActivePlans; ?></strong>)<?php endif; ?>. Cancellation refund applies a 15% administrative penalty.
                 </div>
                 <?php endif; ?>
             </div>
@@ -297,7 +299,7 @@ $csrf_token = generateCSRFToken();
 
             <div class="toolbar">
                 <a href="../products/catalog.php" class="btn btn-secondary" style="padding:12px 24px;border-radius:12px;">Discard</a>
-                <button id="createBtn" class="btn btn-primary" style="padding:12px 30px;border-radius:12px;font-weight:700;" <?php echo ($hasActive && !hasPermission('view_dashboard_admin')) ? 'disabled' : ''; ?>>
+                <button id="createBtn" class="btn btn-primary" style="padding:12px 30px;border-radius:12px;font-weight:700;" <?php echo ($hasReachedPlanLimit && !hasPermission('view_dashboard_admin')) ? 'disabled' : ''; ?>>
                     <i class="fas fa-check-circle"></i> Confirm & Launch Plan
                 </button>
             </div>

@@ -165,7 +165,10 @@ switch ($action) {
         }
 
         if (!$service->isEligible($data['user_id']) && !OwnershipValidator::isElevated()) {
-            echo json_encode(['success' => false, 'message' => 'User already has an active installment plan']);
+            echo json_encode([
+                'success' => false,
+                'message' => 'You have reached the maximum limit of ' . InstallmentService::MAX_ACTIVE_PLANS . ' active installment plans. Please complete or settle one before starting a new plan.'
+            ]);
             exit;
         }
 

@@ -376,6 +376,7 @@ paths:
     post:
       tags: [Installments]
       summary: Create a new installment plan
+      description: Customers may hold up to 3 concurrent active installment plans (`pending`, `active`, or `near_expiry`). Elevated admin/staff roles are exempt from this limit.
       security:
         - SessionCookie: []
       requestBody:
