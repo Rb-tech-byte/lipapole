@@ -3,17 +3,52 @@ set -euo pipefail
 
 # LipaPole ERP - Zero-Wipe Subsequent Update Script for cPanel Terminal / SSH
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
+AUTO_TARGET_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+
 REPO_URL="${REPO_URL:-https://github.com/Rb-tech-byte/lipapole.git}"
 REPO_BRANCH="${REPO_BRANCH:-main}"
-REPO_CACHE_DIR="${REPO_CACHE_DIR:-$HOME/repositories/lipapole}"
-TARGET_DIR="${TARGET_DIR:-$HOME/public_html}"
+
+if [ -z "${TARGET_DIR:-}" ]; then
+  if [ -f "$AUTO_TARGET_DIR/core/config/database.php" ]; then
+    TARGET_DIR="$AUTO_TARGET_DIR"
+  else
+    TARGET_DIR="$HOME/public_html"
+  fi
+fi
 
 TARGET_DIR="${TARGET_DIR%/}"
+
+if [ "$(id -u)" -eq 0 ] && [ -d "$TARGET_DIR" ]; then
+  OWNER_USER="$(stat -c '%U' "$TARGET_DIR" 2>/dev/null || true)"
+  if [ -n "$OWNER_USER" ] && [ "$OWNER_USER" != "root" ] && [ "$OWNER_USER" != "UNKNOWN" ]; then
+    OWNER_HOME="$(getent passwd "$OWNER_USER" | cut -d: -f6 || true)"
+    OWNER_HOME="${OWNER_HOME:-/home/$OWNER_USER}"
+    echo "Switching from root to cPanel user '$OWNER_USER' for safe deployment..."
+    if command -v runuser >/dev/null 2>&1; then
+      exec runuser -u "$OWNER_USER" -- env \
+        HOME="$OWNER_HOME" \
+        TARGET_DIR="$TARGET_DIR" \
+        REPO_URL="$REPO_URL" \
+        REPO_BRANCH="$REPO_BRANCH" \
+        bash "$SCRIPT_PATH"
+    else
+      printf -v SU_CMD 'env HOME=%q TARGET_DIR=%q REPO_URL=%q REPO_BRANCH=%q bash %q' \
+        "$OWNER_HOME" "$TARGET_DIR" "$REPO_URL" "$REPO_BRANCH" "$SCRIPT_PATH"
+      exec su -s /bin/bash "$OWNER_USER" -c "$SU_CMD"
+    fi
+  fi
+fi
+
+REPO_CACHE_DIR="${REPO_CACHE_DIR:-$HOME/repositories/lipapole}"
 
 if [ ! -f "$TARGET_DIR/core/config/database.php" ]; then
   echo "ERROR: $TARGET_DIR/core/config/database.php not found. Run cpanel-bootstrap.sh first." >&2
   exit 1
 fi
+
+cd "$TARGET_DIR"
 
 echo "Fetching latest code from $REPO_URL ($REPO_BRANCH)..."
 mkdir -p "$(dirname "$REPO_CACHE_DIR")"
