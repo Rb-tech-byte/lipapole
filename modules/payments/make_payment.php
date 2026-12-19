@@ -450,15 +450,11 @@ $csrfToken = generateCSRFToken();
                             </small>
                         </div>
 
-                        <button type="submit" class="btn-pay" style="margin-bottom: 30px;">
-                            <i class="fas fa-shield-alt"></i> Confirm & Pay Now
-                        </button>
-
                         <div class="form-section" style="margin-bottom: 0;">
-                            <label>Amount to Pay (Tsh)</label>
+                            <label>Amount to Pay (Tsh) *</label>
                             <input type="number" name="amount" id="amount" class="form-input" 
-                                   placeholder="Enter amount" 
-                                   value="<?php echo $defaultPayAmount; ?>" 
+                                   placeholder="<?php echo $minAllowed > 1 ? 'Enter amount (min ' . number_format($minAllowed) . ' TSH)' : 'Enter amount you want to pay (e.g. 50,000)'; ?>" 
+                                   value="" 
                                    min="<?php echo $minAllowed; ?>" max="<?php echo $remaining; ?>" step="any" required>
                             <div style="font-size: 11px; color: var(--text-secondary); margin-top: 6px; font-weight: 500;">
                                 <i class="fas fa-info-circle" style="color: var(--brand-orange); margin-right: 4px;"></i>
@@ -485,14 +481,18 @@ $csrfToken = generateCSRFToken();
                                 <?php endif; ?>
                             </div>
                             <?php endif; ?>
+                        </div>
+
+                        <button type="submit" class="btn-pay" style="margin-top: 24px; margin-bottom: 20px;">
+                            <i class="fas fa-shield-alt"></i> Confirm & Pay Now
+                        </button>
                             
-                            <!-- Premium Anti-Fraud Safety Alert -->
-                            <div style="margin-top: 20px; padding: 12px; background: rgba(16,185,129,0.06); border-radius: 12px; border: 1px solid rgba(16,185,129,0.12); display: flex; gap: 10px; align-items: flex-start;">
-                                <i class="fas fa-shield-halved" style="color: #10B981; font-size: 16px; margin-top: 2px;"></i>
-                                <div style="font-size: 11px; line-height: 1.5; color: #065F46; font-weight: 500;">
-                                    <strong>Anti-Fraud Shield Protection</strong><br>
-                                    To satisfy strict anti-money laundering (AML) and anti-fraud regulations, payments exceeding the remaining balance are dynamically blocked.
-                                </div>
+                        <!-- Premium Anti-Fraud Safety Alert -->
+                        <div style="padding: 12px; background: rgba(16,185,129,0.06); border-radius: 12px; border: 1px solid rgba(16,185,129,0.12); display: flex; gap: 10px; align-items: flex-start;">
+                            <i class="fas fa-shield-halved" style="color: #10B981; font-size: 16px; margin-top: 2px;"></i>
+                            <div style="font-size: 11px; line-height: 1.5; color: #065F46; font-weight: 500;">
+                                <strong>Anti-Fraud Shield Protection</strong><br>
+                                To satisfy strict anti-money laundering (AML) and anti-fraud regulations, payments exceeding the remaining balance are dynamically blocked.
                             </div>
                         </div>
                     </div>
@@ -552,7 +552,7 @@ $csrfToken = generateCSRFToken();
         }
         
         function setAmount(amount) {
-            $('#amount').val(amount);
+            $('#amount').val(amount).trigger('focus');
         }
 
         // Toggle payment method UI
@@ -570,16 +570,37 @@ $csrfToken = generateCSRFToken();
             
             const method = $('input[name="payment_method"]:checked').val();
             const amount = $('#amount').val();
+            const parsedAmount = parseFloat(amount);
             const phone = $('#phone').val().trim();
             const isSelcom = method === 'Selcom';
             
-            if (!amount || amount <= 0) {
-                Swal.fire('Error', 'Please enter a valid amount', 'error');
+            if (!amount || isNaN(parsedAmount) || parsedAmount <= 0) {
+                Swal.fire({
+                    title: 'Enter Amount',
+                    text: 'Please enter the amount you want to pay',
+                    icon: 'warning',
+                    confirmButtonColor: '#FF7A00'
+                }).then(() => {
+                    $('#amount').trigger('focus');
+                });
+                return;
+            }
+
+            const minAllowed = <?php echo (float)$minAllowed; ?>;
+            if (minAllowed > 1 && parsedAmount < minAllowed) {
+                Swal.fire({
+                    title: 'Minimum Deposit Required',
+                    text: 'The minimum initial deposit payment required is ' + Number(minAllowed).toLocaleString() + ' TSH.',
+                    icon: 'warning',
+                    confirmButtonColor: '#FF7A00'
+                }).then(() => {
+                    $('#amount').trigger('focus');
+                });
                 return;
             }
 
             const remaining = <?php echo (float)$remaining; ?>;
-            if (parseFloat(amount) > remaining) {
+            if (parsedAmount > remaining) {
                 Swal.fire({
                     title: 'Amount Exceeded',
                     text: 'The payment amount exceeds the remaining plan balance. The maximum allowed payment is ' + Number(remaining).toLocaleString() + ' TSH.',
