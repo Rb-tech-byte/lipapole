@@ -332,7 +332,7 @@ $csrf_token = generateCSRFToken();
 </div>
 
 <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script src="<?php echo BASE_URL; ?>assets/vendor/sweetalert2/sweetalert2.all.min.js"></script>
 <script>
 const API_BASE = '<?php echo BASE_URL; ?>apis/gateway.php';
 const IS_ADMIN = <?php echo $isAdmin ? 'true' : 'false'; ?>;
@@ -346,6 +346,19 @@ const preProducts = <?php echo json_encode($prefProducts, JSON_HEX_TAG | JSON_HE
 
 function escHtml(s) {
     return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function showDialog(arg1, arg2, arg3) {
+    if (window.Swal && typeof window.Swal.fire === 'function') {
+        return window.Swal.fire(arg1, arg2, arg3);
+    }
+    if (typeof arg1 === 'object' && arg1 !== null) {
+        const plainText = arg1.text || String(arg1.html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        window.alert((arg1.title ? arg1.title + '\n\n' : '') + plainText);
+    } else {
+        window.alert((arg1 ? arg1 + '\n\n' : '') + (arg2 || ''));
+    }
+    return Promise.resolve({ isConfirmed: true });
 }
 
 function money(v){ return Number(v || 0).toLocaleString() + ' ' + currency; }
@@ -582,8 +595,8 @@ function loadUsersForAdmin() {
 
 $('#createBtn').on('click', function() {
     const snap = getDiscountSnapshot();
-    if (snap.selected.length === 0) { Swal.fire('Error', 'Please select at least one product', 'error'); return; }
-    if (snap.error) { Swal.fire('Invalid Discount', snap.error, 'warning'); return; }
+    if (snap.selected.length === 0) { showDialog('Error', 'Please select at least one product', 'error'); return; }
+    if (snap.error) { showDialog('Invalid Discount', snap.error, 'warning'); return; }
 
     const productIds = snap.selected.map(p => p.product_id);
     
@@ -597,7 +610,7 @@ $('#createBtn').on('click', function() {
     <?php if ($isAdmin): ?>
     const selectedUserId = parseInt($('#user_id').val(), 10);
     if (!Number.isInteger(selectedUserId) || selectedUserId <= 0) {
-        Swal.fire('Member Required', 'Please select a member for this installment plan.', 'warning');
+        showDialog('Member Required', 'Please select a member for this installment plan.', 'warning');
         return;
     }
     postData.user_id = selectedUserId;
@@ -613,7 +626,7 @@ $('#createBtn').on('click', function() {
     }
     <?php endif; ?>
     if (postData.deposit_method === 'Selcom' && !postData.deposit_phone) {
-        Swal.fire('Error', 'Phone number is required for Mobile Pay initial deposit', 'error');
+        showDialog('Error', 'Phone number is required for Mobile Pay initial deposit', 'error');
         return;
     }
     
@@ -624,13 +637,13 @@ $('#createBtn').on('click', function() {
         btn.prop('disabled', false).html('<i class="fas fa-check-circle"></i> Confirm & Launch Plan');
         
         if (!r.success) {
-            Swal.fire('Error', r.message || 'Failed to create plan', 'error');
+            showDialog('Error', r.message || 'Failed to create plan', 'error');
             return;
         }
         
         // If Selcom payment method selected, redirect to payments module
         if (r.is_selcom && r.redirect_to_payment && r.payment_url) {
-            Swal.fire({
+            showDialog({
                 title: 'Plan Created!',
                 html: '<div style="text-align:left;">' +
                       '<p><strong>Plan created successfully!</strong></p>' +
@@ -649,7 +662,7 @@ $('#createBtn').on('click', function() {
             });
         } else if (r.is_selcom && !r.redirect_to_payment) {
             // Selcom selected but something went wrong with redirect URL
-            Swal.fire({
+            showDialog({
                 title: 'Plan Created - Payment Pending',
                 html: 'Installment plan created. Please complete your deposit payment from the Installments page.',
                 icon: 'info',
@@ -658,7 +671,7 @@ $('#createBtn').on('click', function() {
                 window.location.href = 'index.php';
             });
         } else {
-            Swal.fire({
+            showDialog({
                 title: 'Plan Created',
                 text: IS_ADMIN
                     ? 'Installment plan created for the selected member.'
@@ -671,7 +684,7 @@ $('#createBtn').on('click', function() {
         }
     }, 'json').fail(function(xhr) {
         btn.prop('disabled', false).html('<i class="fas fa-check-circle"></i> Confirm & Launch Plan');
-        Swal.fire('Error', 'Server error. Please try again.', 'error');
+        showDialog('Error', 'Server error. Please try again.', 'error');
     });
 });
 

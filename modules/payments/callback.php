@@ -170,7 +170,7 @@ $current_page = 'payments';
 <html lang="en">
 <head>
     <?php include CORE_PATH . 'templates/head.php'; ?>
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="<?php echo BASE_URL; ?>assets/vendor/sweetalert2/sweetalert2.all.min.js"></script>
     <style>
         .status-card { max-width: 500px; margin: 50px auto; padding: 30px; border-radius: 15px; text-align: center; }
         .status-paid { background: #d1fae5; border: 2px solid #10b981; }

@@ -342,7 +342,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'getUserStats') {
     </div>
 
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="<?php echo BASE_URL; ?>assets/vendor/sweetalert2/sweetalert2.all.min.js"></script>
     <script>
         if (window.jQuery) {
             $.ajaxSetup({

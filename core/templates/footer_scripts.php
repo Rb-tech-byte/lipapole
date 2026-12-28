@@ -5,7 +5,7 @@
  */
 ?>
 <!-- Core JS Assets -->
-<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script src="<?php echo BASE_URL; ?>assets/vendor/sweetalert2/sweetalert2.all.min.js"></script>
 <script src="<?php echo ASSET_URL; ?>js/core.js?v=<?php echo SYSTEM_VERSION; ?>"></script>
 
 <?php // Removed DataTables dependencies ?>

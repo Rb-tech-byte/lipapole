@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lipa-cache-v3';
+const CACHE_NAME = 'lipa-cache-v4';
 
 // Local core assets to pre-cache on install (avoid dynamic PHP/auth pages & cross-origin CDNs)
 const PRECACHE_ASSETS = [
@@ -44,6 +44,11 @@ self.addEventListener('fetch', event => {
     if (event.request.method !== 'GET') return;
 
     const url = new URL(event.request.url);
+
+    // Never intercept or cache cross-origin CDN requests
+    if (url.origin !== self.location.origin) {
+        return;
+    }
 
     // Skip API, cron, auth, webhook, dynamic PHP, or settings sync calls from caching
     if (

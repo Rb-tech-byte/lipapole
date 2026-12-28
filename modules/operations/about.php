@@ -30,7 +30,7 @@ $logoSrc = preg_match('#^(https?://|/)#i', (string)$branding['site_logo']) ? $br
     <title>About - <?php echo htmlspecialchars($branding['site_name']); ?></title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="stylesheet" href="<?php echo BASE_URL; ?>assets/css/main.css?v=7.0">
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="<?php echo BASE_URL; ?>assets/vendor/sweetalert2/sweetalert2.all.min.js"></script>
 </head>
 <body class="initially-hidden">
     <?php include '../system/mobile-menu.php'; ?>
