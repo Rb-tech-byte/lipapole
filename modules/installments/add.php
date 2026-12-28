@@ -16,11 +16,12 @@ if (!hasPermission('apply_installments') && !hasPermission('view_installments') 
     exit();
 }
 
+$isAdmin = hasPermission('view_dashboard_admin');
 $service = new \Modules\Installments\InstallmentService();
 $maxActivePlans = \Modules\Installments\InstallmentService::MAX_ACTIVE_PLANS;
 $activePlanCount = $service->getActivePlanCount($user_id);
 $hasReachedPlanLimit = !$service->isEligible($user_id);
-if ($hasReachedPlanLimit && hasPermission('view_dashboard_admin')) {
+if ($hasReachedPlanLimit && $isAdmin) {
     $hasReachedPlanLimit = false; // Admins can create unlimited plans
 }
 
@@ -258,10 +259,27 @@ $csrf_token = generateCSRFToken();
                         </div>
                         <small class="text-muted" style="margin-top: 8px; display: block;">Select one or more products for your installment plan</small>
                     </div>
-                    <?php if (hasPermission('view_dashboard_admin')): ?>
-                    <div>
+                    <?php if ($isAdmin): ?>
+                    <div style="grid-column: span 2;">
                         <label class="form-label">Assign to Member</label>
+                        <input type="text" id="userSearch" class="form-control" placeholder="Search member by name, username, or phone..." style="margin-bottom:8px; background:#f8fafc;">
                         <select id="user_id" class="form-control"></select>
+                    </div>
+                    <div style="grid-column: span 2; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:14px; padding:16px;">
+                        <div style="font-size:13px; font-weight:700; color:#166534; margin-bottom:10px;">
+                            <i class="fas fa-tag" style="margin-right:6px;"></i>Admin Discount (Fixed Currency &mdash; Optional)
+                        </div>
+                        <div class="wizard-grid">
+                            <div>
+                                <label class="form-label" style="color:#166534; font-size:13px;">Additional Entire-Plan Discount (<span class="js-curr">Tsh</span>)</label>
+                                <input type="number" id="plan_discount" class="form-control" min="0" step="100" placeholder="0" style="border-color:#86efac;">
+                            </div>
+                            <div>
+                                <label class="form-label" style="color:#166534; font-size:13px;">Discount Note / Reason (Optional)</label>
+                                <input type="text" id="discount_reason" class="form-control" maxlength="255" placeholder="e.g. Agreed loyal customer discount" style="border-color:#86efac;">
+                            </div>
+                        </div>
+                        <small style="display:block; margin-top:8px; color:#15803d;">Apply a fixed <span class="js-curr">Tsh</span> discount per product above, on the entire plan here, or both. Catalog prices from the parent website are not modified.</small>
                     </div>
                     <?php endif; ?>
                 </div>
@@ -281,6 +299,12 @@ $csrf_token = generateCSRFToken();
             </div>
 
             <div class="panel">
+                <div id="discountSummaryBar" style="display:none; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:12px; padding:12px 16px; margin-bottom:14px; font-size:13px; color:#065f46; flex-wrap:wrap; gap:16px; align-items:center; justify-content:space-between;">
+                    <span>Original Price: <strong id="kOriginalPrice" style="text-decoration:line-through; color:#64748b;">0 Tsh</strong></span>
+                    <span>Total Discount: <strong id="kTotalDiscount" style="color:#059669;">-0 Tsh</strong></span>
+                    <span>Final Agreed Price: <strong id="kAgreedPrice" style="color:#0f172a;">0 Tsh</strong></span>
+                </div>
+                <div id="discountErrorBar" style="display:none; background:#fee2e2; border:1px solid #fca5a5; border-radius:12px; padding:10px 14px; margin-bottom:14px; font-size:13px; color:#991b1b; font-weight:600;"></div>
                 <div class="kpi-grid">
                     <div class="kpi">
                         <div class="kpi-label">Total Amount</div>
@@ -311,6 +335,7 @@ $csrf_token = generateCSRFToken();
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
 const API_BASE = '<?php echo BASE_URL; ?>apis/gateway.php';
+const IS_ADMIN = <?php echo $isAdmin ? 'true' : 'false'; ?>;
 const CSRF_TOKEN = <?php echo json_encode($csrf_token, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 $.ajaxSetup({ headers: { 'X-CSRF-Token': CSRF_TOKEN } });
 let products = [];
@@ -349,32 +374,137 @@ function getSelectedProducts() {
     return selected;
 }
 
-function renderCalc() {
+function getDiscountSnapshot() {
     const selected = getSelectedProducts();
-    const total = selected.reduce((sum, p) => sum + Number(p.selling_price), 0);
-    const dep = +(total * 0.30).toFixed(2);
-    const rem = +(total - dep).toFixed(2);
-    const monthly = +(rem / 3).toFixed(2);
-    $('#kTotal').text(money(total));
+    const originalTotal = selected.reduce((sum, p) => sum + Number(p.selling_price), 0);
+    const productDiscounts = {};
+    let productDiscountTotal = 0;
+    let error = '';
+
+    if (IS_ADMIN) {
+        $('.product-checkbox:checked').each(function() {
+            const pid = parseInt($(this).val(), 10);
+            const product = products.find(p => Number(p.product_id) === pid);
+            const unitPrice = product ? Number(product.selling_price) : 0;
+            const $input = $(`.product-discount-input[data-product-id="${pid}"]`);
+            const rawVal = ($input.val() || '').trim();
+            const disc = rawVal === '' ? 0 : Number(rawVal);
+
+            if (!Number.isFinite(disc) || disc < 0) {
+                error = `Discount for "${product ? product.product_name : 'product'}" cannot be negative.`;
+            } else if (disc > unitPrice) {
+                error = `Discount for "${product ? product.product_name : 'product'}" cannot exceed ${money(unitPrice)}.`;
+            }
+
+            if (disc > 0) {
+                productDiscounts[pid] = disc;
+                productDiscountTotal += disc;
+            }
+        });
+    }
+
+    const rawPlanDisc = IS_ADMIN ? (($('#plan_discount').val() || '').trim()) : '';
+    const planDiscount = rawPlanDisc === '' ? 0 : Number(rawPlanDisc);
+    if (!error && IS_ADMIN && (!Number.isFinite(planDiscount) || planDiscount < 0)) {
+        error = 'Entire-plan discount cannot be negative.';
+    }
+
+    const totalDiscount = +(productDiscountTotal + (Number.isFinite(planDiscount) ? planDiscount : 0)).toFixed(2);
+    const finalTotal = +(originalTotal - totalDiscount).toFixed(2);
+
+    if (!error && selected.length > 0 && finalTotal < 1) {
+        error = 'Total discount is too high. Final agreed price must be at least 1 ' + currency + '.';
+    }
+
+    return {
+        selected,
+        originalTotal: +originalTotal.toFixed(2),
+        productDiscounts,
+        productDiscountTotal: +productDiscountTotal.toFixed(2),
+        planDiscount: Number.isFinite(planDiscount) ? +planDiscount.toFixed(2) : 0,
+        totalDiscount,
+        finalTotal,
+        error
+    };
+}
+
+function renderCalc() {
+    if (IS_ADMIN) {
+        $('.product-checkbox').each(function() {
+            const pid = parseInt($(this).val(), 10);
+            const checked = $(this).is(':checked');
+            const $wrap = $(`.product-discount-wrap[data-product-id="${pid}"]`);
+            $wrap.toggle(checked);
+            if (!checked) {
+                return;
+            }
+            const product = products.find(p => Number(p.product_id) === pid);
+            const unitPrice = product ? Number(product.selling_price) : 0;
+            const rawVal = ($(`.product-discount-input[data-product-id="${pid}"]`).val() || '').trim();
+            const disc = rawVal === '' ? 0 : Number(rawVal);
+            const $preview = $wrap.find('.product-agreed-preview');
+            if (Number.isFinite(disc) && disc > 0 && disc <= unitPrice) {
+                const agreed = +(unitPrice - disc).toFixed(2);
+                $preview.html(`<span style="text-decoration:line-through;color:#64748b;">${escHtml(money(unitPrice))}</span> &rarr; <strong style="color:#059669;">${escHtml(money(agreed))}</strong>`);
+            } else if (disc > unitPrice) {
+                $preview.html('<span style="color:#dc2626;font-weight:700;">Exceeds price</span>');
+            } else {
+                $preview.html('');
+            }
+        });
+    }
+
+    const snap = getDiscountSnapshot();
+    const displayTotal = Math.max(0, snap.finalTotal);
+    const dep = +(displayTotal * 0.30).toFixed(2);
+    const rem = +(displayTotal - dep).toFixed(2);
+    $('#kTotal').text(money(displayTotal));
     $('#kDeposit').text(money(dep));
     $('#kRemainingBalance').text(money(rem));
+
+    if (IS_ADMIN && snap.totalDiscount > 0 && snap.selected.length > 0) {
+        $('#kOriginalPrice').text(money(snap.originalTotal));
+        $('#kTotalDiscount').text('-' + money(snap.totalDiscount));
+        $('#kAgreedPrice').text(money(displayTotal));
+        $('#discountSummaryBar').css('display', 'flex');
+    } else {
+        $('#discountSummaryBar').hide();
+    }
+
+    if (snap.error) {
+        $('#discountErrorBar').text(snap.error).show();
+    } else {
+        $('#discountErrorBar').hide().text('');
+    }
 }
 
 function loadProducts() {
     $.getJSON(API_BASE + '?module=products&action=list', function(r){
         if (!r.success) return;
         currency = r.currency || 'Tsh';
+        $('.js-curr').text(currency);
         products = (r.data || []).filter(x => Number(x.selling_price) > 0 && Number(x.is_in_stock ?? 1) === 1);
         
         let html = '';
         products.forEach(p => {
+            const pid = Number(p.product_id);
+            const discountRow = IS_ADMIN ? `
+                <div class="product-discount-wrap" data-product-id="${pid}" style="display:none; margin:8px 0 2px 30px; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <label style="font-size:12px; font-weight:600; color:#166534; margin:0;">Discount (${escHtml(currency)}):</label>
+                    <input type="number" min="0" step="100" class="form-control product-discount-input" data-product-id="${pid}" placeholder="0" style="width:140px; padding:6px 10px; font-size:13px; border-color:#86efac;">
+                    <span class="product-agreed-preview" style="font-size:12px;"></span>
+                </div>
+            ` : '';
             html += `
-                <div class="product-item" style="display: flex; align-items: center; padding: 10px; border-bottom: 1px solid #e2e8f0; transition: background 0.2s;">
-                    <input type="checkbox" class="product-checkbox" value="${Number(p.product_id)}" id="product_${Number(p.product_id)}" style="margin-right: 12px; width: 18px; height: 18px;">
-                    <label for="product_${Number(p.product_id)}" style="flex: 1; cursor: pointer; display: flex; justify-content: space-between; align-items: center;">
-                        <span style="font-weight: 600; color: #1e293b;">${escHtml(p.product_name)}</span>
-                        <span style="color: #FF7A00; font-weight: 700;">${escHtml(money(p.selling_price))}</span>
-                    </label>
+                <div class="product-item" style="padding: 10px; border-bottom: 1px solid #e2e8f0; transition: background 0.2s;">
+                    <div style="display: flex; align-items: center;">
+                        <input type="checkbox" class="product-checkbox" value="${pid}" id="product_${pid}" style="margin-right: 12px; width: 18px; height: 18px;">
+                        <label for="product_${pid}" style="flex: 1; cursor: pointer; display: flex; justify-content: space-between; align-items: center;">
+                            <span style="font-weight: 600; color: #1e293b;">${escHtml(p.product_name)}</span>
+                            <span style="color: #FF7A00; font-weight: 700;">${escHtml(money(p.selling_price))}</span>
+                        </label>
+                    </div>
+                    ${discountRow}
                 </div>
             `;
         });
@@ -390,43 +520,97 @@ function loadProducts() {
             });
         }
         
-        // Add click handlers
+        // Add click & input handlers
         $('.product-checkbox').on('change', renderCalc);
+        if (IS_ADMIN) {
+            $('.product-discount-input').on('input change', renderCalc);
+            $('#plan_discount').off('input change').on('input change', renderCalc);
+        }
         renderCalc();
     });
 }
 
+function renderUserOptions(filterText = '') {
+    const selectedVal = $('#user_id').val() || '';
+    const q = (filterText || '').trim().toLowerCase();
+    const filtered = users.filter(u => {
+        if (!q) return true;
+        const hay = `${u.full_name || ''} ${u.username || ''} ${u.phone || ''} ${u.email || ''} ${u.role_name || u.role || ''}`.toLowerCase();
+        return hay.includes(q);
+    });
+
+    if (filtered.length === 0) {
+        $('#user_id').html('<option value="">No matching members found</option>');
+        return;
+    }
+
+    let opts = '<option value="">-- Select Member --</option>';
+    opts += filtered.map(u => {
+        const uid = Number(u.user_id ?? u.id);
+        const name = u.full_name || u.username || ('User #' + uid);
+        const extra = u.phone ? ` - ${u.phone}` : (u.username ? ` (@${u.username})` : '');
+        const role = u.role_name || u.role || 'Customer';
+        return `<option value="${uid}">${escHtml(name)}${escHtml(extra)} (${escHtml(role)})</option>`;
+    }).join('');
+    $('#user_id').html(opts);
+    if (selectedVal && filtered.some(u => String(Number(u.user_id ?? u.id)) === String(selectedVal))) {
+        $('#user_id').val(selectedVal);
+    }
+}
+
 function loadUsersForAdmin() {
-    <?php if (hasPermission('view_dashboard_admin')): ?>
+    <?php if ($isAdmin): ?>
     $.getJSON(API_BASE + '?module=users&action=list', function(r){
         if (!r.success) return;
         const userList = (r.data && r.data.users) ? r.data.users : (Array.isArray(r.data) ? r.data : []);
-        
-        if (userList.length > 0) {
-            $('#user_id').html(userList.map(u => `<option value="${Number(u.user_id)}">${escHtml(u.full_name || u.username)} (${escHtml(u.role_name || 'Customer')})</option>`).join(''));
-        } else {
-            $('#user_id').html('<option value="">No members available</option>');
-        }
+        users = userList.filter(u => {
+            const uid = Number(u.user_id ?? u.id);
+            return Number.isInteger(uid) && uid > 0 && Number(u.is_active ?? 1) === 1;
+        }).sort((a, b) => {
+            const aCust = String(a.role || '').toLowerCase() === 'customer' ? 0 : 1;
+            const bCust = String(b.role || '').toLowerCase() === 'customer' ? 0 : 1;
+            if (aCust !== bCust) return aCust - bCust;
+            return String(a.full_name || a.username || '').localeCompare(String(b.full_name || b.username || ''));
+        });
+        renderUserOptions($('#userSearch').val() || '');
+        $('#userSearch').off('input').on('input', function() {
+            renderUserOptions($(this).val());
+        });
     });
     <?php endif; ?>
 }
 
 $('#createBtn').on('click', function() {
-    const selectedProducts = getSelectedProducts();
-    if (selectedProducts.length === 0) { Swal.fire('Error', 'Please select at least one product', 'error'); return; }
-    
-    const totalAmount = selectedProducts.reduce((sum, p) => sum + Number(p.selling_price), 0);
-    const productIds = selectedProducts.map(p => p.product_id);
+    const snap = getDiscountSnapshot();
+    if (snap.selected.length === 0) { Swal.fire('Error', 'Please select at least one product', 'error'); return; }
+    if (snap.error) { Swal.fire('Invalid Discount', snap.error, 'warning'); return; }
+
+    const productIds = snap.selected.map(p => p.product_id);
     
     const postData = {
         product_ids: productIds,
-        total_amount: totalAmount,
+        total_amount: snap.finalTotal,
         duration_months: 3,
         deposit_method: $('#deposit_method').val(),
         deposit_phone: ($('#deposit_phone').val() || '').trim()
     };
-    <?php if (hasPermission('view_dashboard_admin')): ?>
-    postData.user_id = $('#user_id').val();
+    <?php if ($isAdmin): ?>
+    const selectedUserId = parseInt($('#user_id').val(), 10);
+    if (!Number.isInteger(selectedUserId) || selectedUserId <= 0) {
+        Swal.fire('Member Required', 'Please select a member for this installment plan.', 'warning');
+        return;
+    }
+    postData.user_id = selectedUserId;
+    if (snap.planDiscount > 0) {
+        postData.plan_discount = snap.planDiscount;
+    }
+    if (Object.keys(snap.productDiscounts).length > 0) {
+        postData.product_discounts = snap.productDiscounts;
+    }
+    const discReason = ($('#discount_reason').val() || '').trim();
+    if (discReason) {
+        postData.discount_reason = discReason;
+    }
     <?php endif; ?>
     if (postData.deposit_method === 'Selcom' && !postData.deposit_phone) {
         Swal.fire('Error', 'Phone number is required for Mobile Pay initial deposit', 'error');
@@ -476,9 +660,11 @@ $('#createBtn').on('click', function() {
         } else {
             Swal.fire({
                 title: 'Plan Created',
-                text: 'Your installment plan has been created. Please visit our office to make the initial deposit.',
+                text: IS_ADMIN
+                    ? 'Installment plan created for the selected member.'
+                    : 'Your installment plan has been created. Please visit our office to make the initial deposit.',
                 icon: 'success',
-                confirmButtonText: 'View My Plans'
+                confirmButtonText: IS_ADMIN ? 'View All Plans' : 'View My Plans'
             }).then(() => {
                 window.location.href = 'index.php';
             });

@@ -57,4 +57,4 @@ define('LOGIN_LOCKOUT_TIME', 900); // 15 minutes
 
 // Environment settings
 define('DEBUG_MODE', false); // Set to false in production
-define('SYSTEM_VERSION', '1.0.9'); // Increment to clear client cache
+define('SYSTEM_VERSION', '1.0.10'); // Increment to clear client cache

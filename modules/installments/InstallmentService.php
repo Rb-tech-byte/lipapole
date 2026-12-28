@@ -16,6 +16,132 @@ use Core\Helpers\ErrorHelper;
 
 class InstallmentService {
     public const MAX_ACTIVE_PLANS = 3;
+    private static ?bool $discountColumnsReady = null;
+
+    /**
+     * Ensure fixed-currency discount columns exist (safe/idempotent for live upgrades).
+     * IMPORTANT: Always call BEFORE begin_transaction() because DDL implicitly commits.
+     */
+    public function ensureDiscountColumns(): bool {
+        if (self::$discountColumnsReady !== null) {
+            return self::$discountColumnsReady;
+        }
+
+        try {
+            $conn = Database::getInstance()->getConnection();
+            $planCols = [
+                'original_amount' => "ALTER TABLE `installment_plans` ADD COLUMN `original_amount` decimal(12,2) DEFAULT NULL AFTER `total_amount`",
+                'discount_amount' => "ALTER TABLE `installment_plans` ADD COLUMN `discount_amount` decimal(12,2) NOT NULL DEFAULT '0.00' AFTER `original_amount`",
+                'plan_discount_amount' => "ALTER TABLE `installment_plans` ADD COLUMN `plan_discount_amount` decimal(12,2) NOT NULL DEFAULT '0.00' AFTER `discount_amount`",
+                'discount_reason' => "ALTER TABLE `installment_plans` ADD COLUMN `discount_reason` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL AFTER `plan_discount_amount`",
+            ];
+            $prodCols = [
+                'unit_price' => "ALTER TABLE `installment_plan_products` ADD COLUMN `unit_price` decimal(12,2) DEFAULT NULL AFTER `quantity`",
+                'discount_amount' => "ALTER TABLE `installment_plan_products` ADD COLUMN `discount_amount` decimal(12,2) NOT NULL DEFAULT '0.00' AFTER `unit_price`",
+                'final_price' => "ALTER TABLE `installment_plan_products` ADD COLUMN `final_price` decimal(12,2) DEFAULT NULL AFTER `discount_amount`",
+            ];
+
+            $checkAndAdd = static function ($conn, string $table, array $columns): bool {
+                $existing = [];
+                $res = $conn->query("SHOW COLUMNS FROM `{$table}`");
+                if (!$res) {
+                    return false;
+                }
+                while ($row = $res->fetch_assoc()) {
+                    $existing[$row['Field']] = true;
+                }
+                $res->free();
+
+                foreach ($columns as $col => $ddl) {
+                    if (!isset($existing[$col])) {
+                        if (!$conn->query($ddl)) {
+                            error_log("[InstallmentService] Failed adding {$table}.{$col}: " . $conn->error);
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            };
+
+            $okPlans = $checkAndAdd($conn, 'installment_plans', $planCols);
+            $okProds = $checkAndAdd($conn, 'installment_plan_products', $prodCols);
+            self::$discountColumnsReady = ($okPlans && $okProds);
+        } catch (\Throwable $e) {
+            error_log('[InstallmentService] ensureDiscountColumns error: ' . $e->getMessage());
+            self::$discountColumnsReady = false;
+        }
+
+        return self::$discountColumnsReady;
+    }
+
+    /**
+     * Compute plan pricing with optional fixed-currency per-product and plan-level discounts.
+     */
+    public function computePricing(array $products, array $productDiscounts = [], float $planDiscount = 0.0): array {
+        $items = [];
+        $originalAmount = 0.0;
+        $productDiscountTotal = 0.0;
+
+        foreach ($products as $p) {
+            $pid = (int)($p['product_id'] ?? 0);
+            $pname = (string)($p['product_name'] ?? ('Product #' . $pid));
+            $unitPrice = round((float)($p['selling_price'] ?? 0), 2);
+
+            $rawVal = $productDiscounts[$pid] ?? ($productDiscounts[(string)$pid] ?? 0.0);
+            if ($rawVal === '' || $rawVal === null) {
+                $rawDisc = 0.0;
+            } elseif (is_numeric($rawVal)) {
+                $rawDisc = (float)$rawVal;
+            } else {
+                return ['success' => false, 'message' => 'Invalid discount amount for ' . $pname];
+            }
+
+            if (!is_finite($rawDisc) || $rawDisc < 0) {
+                return ['success' => false, 'message' => 'Product discount cannot be negative'];
+            }
+
+            $disc = round($rawDisc, 2);
+            if ($disc > $unitPrice) {
+                return ['success' => false, 'message' => 'Discount for ' . $pname . ' cannot exceed its price'];
+            }
+
+            $finalPrice = round($unitPrice - $disc, 2);
+            $items[] = [
+                'product_id' => $pid,
+                'product_name' => $pname,
+                'unit_price' => $unitPrice,
+                'discount_amount' => $disc,
+                'final_price' => $finalPrice,
+            ];
+            $originalAmount += $unitPrice;
+            $productDiscountTotal += $disc;
+        }
+
+        $originalAmount = round($originalAmount, 2);
+        $productDiscountTotal = round($productDiscountTotal, 2);
+
+        if (!is_finite($planDiscount) || $planDiscount < 0) {
+            return ['success' => false, 'message' => 'Plan discount cannot be negative'];
+        }
+
+        $planDiscount = round($planDiscount, 2);
+        $totalDiscount = round($productDiscountTotal + $planDiscount, 2);
+        $finalTotal = round($originalAmount - $totalDiscount, 2);
+
+        if ($finalTotal < 1.0) {
+            return ['success' => false, 'message' => 'Total discount is too high. Final agreed plan total must be at least 1.'];
+        }
+
+        return [
+            'success' => true,
+            'original_amount' => $originalAmount,
+            'product_discount_total' => $productDiscountTotal,
+            'plan_discount_amount' => $planDiscount,
+            'discount_amount' => $totalDiscount,
+            'final_total' => $finalTotal,
+            'items' => $items,
+        ];
+    }
 
     /**
      * Count active/open installment plans for a user
@@ -54,13 +180,16 @@ class InstallmentService {
     }
 
     /**
-     * Create a new installment plan (supports multiple products)
+     * Create a new installment plan (supports multiple products & admin fixed-currency discounts)
      */
     public function createPlan($data) {
         $db = Database::getInstance();
         $conn = $db->getConnection();
         
-        $userId = (int)$data['user_id'];
+        $userId = (int)($data['user_id'] ?? 0);
+        if ($userId <= 0) {
+            return ['success' => false, 'message' => 'Please select a valid user account'];
+        }
         $createdBy = (int)($data['created_by'] ?? $userId);
         $productIds = $data['product_ids'] ?? [];
         
@@ -93,25 +222,64 @@ class InstallmentService {
         if (count($products) !== count($productIds) || $totalAmount <= 0) {
             return ['success' => false, 'message' => 'One or more selected products are unavailable or inactive'];
         }
+
+        // Enforce admin-only fixed fiat discounts server-side
+        $canApplyDiscount = OwnershipValidator::isAdmin() || RBAC::hasPermission('view_dashboard_admin');
+        $productDiscounts = [];
+        $planDiscount = 0.0;
+        $discountReason = null;
+        if ($canApplyDiscount) {
+            if (!empty($data['product_discounts']) && is_array($data['product_discounts'])) {
+                foreach ($data['product_discounts'] as $pidKey => $val) {
+                    $pidInt = (int)$pidKey;
+                    if ($pidInt > 0 && $val !== '' && $val !== null) {
+                        $productDiscounts[$pidInt] = (float)$val;
+                    }
+                }
+            }
+            if (isset($data['plan_discount']) && $data['plan_discount'] !== '' && $data['plan_discount'] !== null) {
+                $planDiscount = (float)$data['plan_discount'];
+            }
+            $trimmedReason = trim((string)($data['discount_reason'] ?? ''));
+            $discountReason = $trimmedReason !== '' ? substr($trimmedReason, 0, 255) : null;
+        }
+
+        $pricing = $this->computePricing($products, $productDiscounts, $planDiscount);
+        if (!$pricing['success']) {
+            return $pricing;
+        }
         
         $primaryProduct = $products[0];
         $displayProductName = count($products) > 1
             ? substr($primaryProduct['product_name'], 0, 220) . ' (+' . (count($products) - 1) . ' more)'
             : substr($primaryProduct['product_name'], 0, 255);
-        $metrics = $this->calculatePlanMetrics($totalAmount);
+        $metrics = $this->calculatePlanMetrics($pricing['final_total']);
         
         $method = $data['method'] ?? 'Offline Cash';
         $isSelcom = ($method === 'Selcom');
         $planStatus = 'pending';
         $paymentStatus = $isSelcom ? 'pending' : 'awaiting_verification';
 
+        // Ensure discount columns exist BEFORE opening a transaction (DDL implicitly commits)
+        $hasDiscountCols = $this->ensureDiscountColumns();
+
         $conn->begin_transaction();
         try {
-            // Lock user row to serialize concurrent plan creation requests
-            $lockStmt = $conn->prepare("SELECT user_id FROM users WHERE user_id = ? FOR UPDATE");
+            // Lock and verify target user exists and is active
+            $lockStmt = $conn->prepare("SELECT user_id, is_active FROM users WHERE user_id = ? FOR UPDATE");
             $lockStmt->bind_param("i", $userId);
             $lockStmt->execute();
+            $userRow = $lockStmt->get_result()->fetch_assoc();
             $lockStmt->close();
+
+            if (!$userRow) {
+                $conn->rollback();
+                return ['success' => false, 'message' => 'Selected user account was not found.'];
+            }
+            if ((int)($userRow['is_active'] ?? 0) !== 1) {
+                $conn->rollback();
+                return ['success' => false, 'message' => 'Selected user account is inactive.'];
+            }
 
             if (empty($data['bypass_limit']) && !OwnershipValidator::isElevated()) {
                 $cntStmt = $conn->prepare("SELECT COUNT(*) AS active_count FROM installment_plans WHERE user_id = ? AND plan_status IN ('pending', 'active', 'near_expiry')");
@@ -129,11 +297,33 @@ class InstallmentService {
                 }
             }
 
-            $sql = "INSERT INTO installment_plans (user_id, product_id, product_name, total_amount, initial_deposit_percent, initial_deposit_amount, monthly_amount, start_date, end_date, plan_status, created_by) 
-                    VALUES (?, ?, ?, ?, 30.00, ?, ?, ?, ?, ?, ?)";
-            
-            $stmt = $conn->prepare($sql);
-            $stmt->bind_param("iisdddsssi", $userId, $primaryProduct['product_id'], $displayProductName, $metrics['total'], $metrics['deposit'], $metrics['monthly'], $metrics['start_date'], $metrics['end_date'], $planStatus, $createdBy);
+            if ($hasDiscountCols) {
+                $sql = "INSERT INTO installment_plans (user_id, product_id, product_name, total_amount, original_amount, discount_amount, plan_discount_amount, discount_reason, initial_deposit_percent, initial_deposit_amount, monthly_amount, start_date, end_date, plan_status, created_by) 
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 30.00, ?, ?, ?, ?, ?, ?)";
+                $stmt = $conn->prepare($sql);
+                $stmt->bind_param(
+                    "iisddddsddsssi",
+                    $userId,
+                    $primaryProduct['product_id'],
+                    $displayProductName,
+                    $metrics['total'],
+                    $pricing['original_amount'],
+                    $pricing['discount_amount'],
+                    $pricing['plan_discount_amount'],
+                    $discountReason,
+                    $metrics['deposit'],
+                    $metrics['monthly'],
+                    $metrics['start_date'],
+                    $metrics['end_date'],
+                    $planStatus,
+                    $createdBy
+                );
+            } else {
+                $sql = "INSERT INTO installment_plans (user_id, product_id, product_name, total_amount, initial_deposit_percent, initial_deposit_amount, monthly_amount, start_date, end_date, plan_status, created_by) 
+                        VALUES (?, ?, ?, ?, 30.00, ?, ?, ?, ?, ?, ?)";
+                $stmt = $conn->prepare($sql);
+                $stmt->bind_param("iisdddsssi", $userId, $primaryProduct['product_id'], $displayProductName, $metrics['total'], $metrics['deposit'], $metrics['monthly'], $metrics['start_date'], $metrics['end_date'], $planStatus, $createdBy);
+            }
             
             if (!$stmt->execute()) {
                 $err = $stmt->error;
@@ -145,13 +335,23 @@ class InstallmentService {
             $stmt->close();
             
             // Insert all product associations into junction table
-            $stmt_pp = $conn->prepare("INSERT INTO installment_plan_products (plan_id, product_id, quantity) VALUES (?, ?, 1)");
-            foreach ($products as $product) {
-                $pid = (int)$product['product_id'];
-                $stmt_pp->bind_param("ii", $planId, $pid);
-                $stmt_pp->execute();
+            if ($hasDiscountCols) {
+                $stmt_pp = $conn->prepare("INSERT INTO installment_plan_products (plan_id, product_id, quantity, unit_price, discount_amount, final_price) VALUES (?, ?, 1, ?, ?, ?)");
+                foreach ($pricing['items'] as $item) {
+                    $pid = (int)$item['product_id'];
+                    $stmt_pp->bind_param("iiddd", $planId, $pid, $item['unit_price'], $item['discount_amount'], $item['final_price']);
+                    $stmt_pp->execute();
+                }
+                $stmt_pp->close();
+            } else {
+                $stmt_pp = $conn->prepare("INSERT INTO installment_plan_products (plan_id, product_id, quantity) VALUES (?, ?, 1)");
+                foreach ($products as $product) {
+                    $pid = (int)$product['product_id'];
+                    $stmt_pp->bind_param("ii", $planId, $pid);
+                    $stmt_pp->execute();
+                }
+                $stmt_pp->close();
             }
-            $stmt_pp->close();
             
             // For Offline Cash / Manual deposits, record awaiting_verification deposit row immediately.
             // For Selcom, make_payment.php?plan_id=X&deposit=1 initiates the real Selcom transaction (avoiding orphaned pending rows).
@@ -191,6 +391,9 @@ class InstallmentService {
         return [
             'success' => true,
             'plan_id' => $planId,
+            'original_amount' => $pricing['original_amount'],
+            'discount_amount' => $pricing['discount_amount'],
+            'total_amount' => $metrics['total'],
             'deposit_status' => $paymentStatus,
             'is_selcom' => $isSelcom,
             'redirect_to_payment' => $isSelcom,

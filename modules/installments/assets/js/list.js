@@ -118,7 +118,12 @@ const Installments = {
                 <div class="head">
                     <div style="flex:1;min-width:0;">
                         <h4 class="product">${this.esc(p.product_name) || 'Plan'}</h4>
-                        <div class="pid">Plan #${p.plan_id}</div>
+                        <div class="pid">Plan #${p.plan_id}${(Installments.isAdmin && (p.customer_name || p.created_by_name)) ? ' &bull; ' + this.esc(p.customer_name || p.created_by_name) : ''}</div>
+                        ${Number(p.discount_amount || 0) > 0 ? `
+                        <div style="margin-top:6px;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:3px 8px;border-radius:8px;font-size:11px;font-weight:700;" title="${this.esc(p.discount_reason || 'Agreed discount')}">
+                            <i class="fas fa-tag"></i> Discount: −${this.formatMoney(p.discount_amount)}
+                            <span style="text-decoration:line-through;color:#64748b;font-weight:500;">${this.formatMoney(p.original_amount || (Number(p.total_amount) + Number(p.discount_amount)))}</span>
+                        </div>` : ''}
                     </div>
                     <div style="display:flex; flex-direction:column; align-items:flex-end; gap:4px;">
                         <span class="pill pill-${this.esc(p.plan_status)}">${this.esc(statusLabel)}</span>
@@ -261,7 +266,27 @@ const Installments = {
         const p = plans.find(x => x.plan_id == id);
         if(!p) return;
         
-        let html = `<div class="schedule-modal">
+        const disc = Number(p.discount_amount || 0);
+        const orig = Number(p.original_amount || (Number(p.total_amount || 0) + disc));
+        const discountHtml = disc > 0 ? `
+            <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:12px 14px;margin-bottom:14px;text-align:left;font-size:13px;color:#065f46;">
+                <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+                    <span>Original Price</span>
+                    <span style="text-decoration:line-through;color:#64748b;">${this.esc(this.formatMoney(orig))}</span>
+                </div>
+                <div style="display:flex;justify-content:space-between;margin-bottom:4px;font-weight:700;">
+                    <span>Agreed Discount</span>
+                    <span>−${this.esc(this.formatMoney(disc))}</span>
+                </div>
+                <div style="display:flex;justify-content:space-between;padding-top:6px;border-top:1px solid #a7f3d0;font-weight:800;color:#0f172a;">
+                    <span>Final Total</span>
+                    <span>${this.esc(this.formatMoney(p.total_amount))}</span>
+                </div>
+                ${p.discount_reason ? `<div style="margin-top:6px;font-size:12px;color:#047857;"><strong>Note:</strong> ${this.esc(p.discount_reason)}</div>` : ''}
+            </div>
+        ` : '';
+
+        let html = `${discountHtml}<div class="schedule-modal">
             <table>
                 <thead><tr><th>Milestone</th><th>Amount</th><th>Due</th><th>Status</th></tr></thead>
                 <tbody>${p.schedule.map(s => `<tr>

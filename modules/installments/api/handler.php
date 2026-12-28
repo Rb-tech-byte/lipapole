@@ -36,8 +36,9 @@ try {
 
 switch ($action) {
     case 'list':
+        $hasDiscountCols = $service->ensureDiscountColumns();
         $userId = (int)$_SESSION['user_id'];
-        $sql = "SELECT p.*, COALESCE(NULLIF(p.product_name, ''), pr.product_name) AS resolved_product_name, pr.selling_price as product_price, u.full_name as created_by_name 
+        $sql = "SELECT p.*, COALESCE(NULLIF(p.product_name, ''), pr.product_name) AS resolved_product_name, pr.selling_price as product_price, u.full_name as customer_name, u.full_name as created_by_name 
                 FROM installment_plans p 
                 LEFT JOIN products pr ON p.product_id = pr.product_id
                 LEFT JOIN users u ON p.user_id = u.user_id";
@@ -63,6 +64,10 @@ switch ($action) {
             
             $row['paid_total'] = round((float)($paid ?? 0), 2);
             $totalAmt = (float)$row['total_amount'];
+            $row['original_amount'] = (isset($row['original_amount']) && $row['original_amount'] !== null) ? round((float)$row['original_amount'], 2) : round($totalAmt, 2);
+            $row['discount_amount'] = round((float)($row['discount_amount'] ?? 0), 2);
+            $row['plan_discount_amount'] = round((float)($row['plan_discount_amount'] ?? 0), 2);
+            $row['discount_reason'] = $row['discount_reason'] ?? null;
             $row['remaining_amount'] = max(0.0, round($totalAmt - $row['paid_total'], 2));
             $row['progress_percent'] = $totalAmt > 0 ? min(100, max(0, (int)round(($row['paid_total'] / $totalAmt) * 100))) : 0;
             
@@ -98,7 +103,10 @@ switch ($action) {
             $row['latest_pending_order_id'] = $latest_pending_order_id ?: null;
 
             // Get all products for this plan
-            $stmt_products = $conn->prepare("SELECT pp.product_id, pr.product_name, pr.selling_price, pp.quantity 
+            $ppSelect = $hasDiscountCols
+                ? "pp.product_id, pr.product_name, pr.selling_price, pp.quantity, pp.unit_price, pp.discount_amount, pp.final_price"
+                : "pp.product_id, pr.product_name, pr.selling_price, pp.quantity";
+            $stmt_products = $conn->prepare("SELECT {$ppSelect}
                                             FROM installment_plan_products pp 
                                             JOIN products pr ON pr.product_id = pp.product_id 
                                             WHERE pp.plan_id = ?");
@@ -149,7 +157,16 @@ switch ($action) {
             exit;
         }
         
-        $targetUserId = !empty($_POST['user_id']) ? (int)$_POST['user_id'] : (int)$_SESSION['user_id'];
+        if (OwnershipValidator::isElevated() && isset($_POST['user_id']) && trim((string)$_POST['user_id']) !== '') {
+            $rawUserId = trim((string)$_POST['user_id']);
+            if (!ctype_digit($rawUserId) || (int)$rawUserId <= 0) {
+                echo json_encode(['success' => false, 'message' => 'Please select a valid user account']);
+                exit;
+            }
+            $targetUserId = (int)$rawUserId;
+        } else {
+            $targetUserId = (int)$_SESSION['user_id'];
+        }
         
         $data = [
             'user_id' => $targetUserId,
@@ -158,6 +175,37 @@ switch ($action) {
             'created_by' => (int)$_SESSION['user_id'],
             'deposit_phone' => $_POST['deposit_phone'] ?? ''
         ];
+
+        $canApplyDiscount = OwnershipValidator::isAdmin() || RBAC::hasPermission('view_dashboard_admin');
+        if ($canApplyDiscount) {
+            $rawPlanDiscount = trim((string)($_POST['plan_discount'] ?? ''));
+            if ($rawPlanDiscount !== '') {
+                if (!is_numeric($rawPlanDiscount)) {
+                    echo json_encode(['success' => false, 'message' => 'Plan discount must be a valid number']);
+                    exit;
+                }
+                $data['plan_discount'] = (float)$rawPlanDiscount;
+            }
+
+            if (isset($_POST['product_discounts']) && is_array($_POST['product_discounts'])) {
+                $cleanProductDiscounts = [];
+                foreach ($_POST['product_discounts'] as $pidKey => $rawVal) {
+                    $pidInt = (int)$pidKey;
+                    $valStr = trim((string)$rawVal);
+                    if ($pidInt <= 0 || $valStr === '') {
+                        continue;
+                    }
+                    if (!is_numeric($valStr)) {
+                        echo json_encode(['success' => false, 'message' => 'Product discount must be a valid number']);
+                        exit;
+                    }
+                    $cleanProductDiscounts[$pidInt] = (float)$valStr;
+                }
+                $data['product_discounts'] = $cleanProductDiscounts;
+            }
+
+            $data['discount_reason'] = trim((string)($_POST['discount_reason'] ?? ''));
+        }
         
         if (!OwnershipValidator::isElevated() && $data['user_id'] !== (int)$_SESSION['user_id']) {
             echo json_encode(['success' => false, 'message' => 'Unauthorized data access']);

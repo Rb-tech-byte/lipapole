@@ -140,6 +140,25 @@ components:
           type: number
           format: float
           example: 730000
+        original_amount:
+          type: number
+          format: float
+          example: 780000
+          description: Original catalog total before any fixed-currency admin discount.
+        discount_amount:
+          type: number
+          format: float
+          example: 50000
+          description: Total fixed-currency discount applied (per-product discounts plus plan-level discount).
+        plan_discount_amount:
+          type: number
+          format: float
+          example: 20000
+          description: Additional fixed-currency discount applied to the entire plan.
+        discount_reason:
+          type: string
+          nullable: true
+          example: Agreed loyal customer discount
         initial_deposit_amount:
           type: number
           format: float
@@ -404,6 +423,19 @@ paths:
                 user_id:
                   type: integer
                   description: Optional customer ID (admin/staff only)
+                plan_discount:
+                  type: number
+                  format: float
+                  description: Optional fixed-currency discount applied to the entire plan (admin only)
+                product_discounts:
+                  type: object
+                  additionalProperties:
+                    type: number
+                    format: float
+                  description: Optional map of product_id to fixed-currency discount amount (admin only)
+                discount_reason:
+                  type: string
+                  description: Optional note or reason for the agreed discount (admin only)
       responses:
         "200":
           description: Plan creation result

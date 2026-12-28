@@ -529,6 +529,24 @@ $csrfToken = generateCSRFToken();
                         <div class="plan-info" style="margin-bottom: 0; padding: 16px; background: rgba(255,122,0,0.05); border-color: rgba(255,122,0,0.1);">
                             <h3 style="margin-bottom:8px;"><i class="fas fa-box"></i> Summary</h3>
                             <div class="product-name" style="font-size:16px; margin-bottom:8px;"><?php echo htmlspecialchars($plan['product_name']); ?></div>
+                            <?php if (!empty($plan['discount_amount']) && (float)$plan['discount_amount'] > 0):
+                                $origAmt = (isset($plan['original_amount']) && $plan['original_amount'] !== null)
+                                    ? (float)$plan['original_amount']
+                                    : ((float)$plan['total_amount'] + (float)$plan['discount_amount']);
+                            ?>
+                            <div class="amount-row" style="padding:6px 0; border-top:1px solid rgba(255,122,0,0.1); font-size:12px;">
+                                <span class="label" style="font-size:11px;">Original</span>
+                                <span style="color:#64748B; text-decoration:line-through; font-weight:600;"><?php echo number_format($origAmt); ?> <small>Tsh</small></span>
+                            </div>
+                            <div class="amount-row" style="padding:6px 0; border-top:1px solid rgba(255,122,0,0.08); font-size:12px;">
+                                <span class="label" style="font-size:11px; color:#059669;">Discount</span>
+                                <span style="color:#059669; font-weight:700;">−<?php echo number_format((float)$plan['discount_amount']); ?> <small>Tsh</small></span>
+                            </div>
+                            <div class="amount-row" style="padding:6px 0; border-top:1px solid rgba(255,122,0,0.08); font-size:12px;">
+                                <span class="label" style="font-size:11px;">Agreed Total</span>
+                                <span style="color:#0F172A; font-weight:700;"><?php echo number_format((float)$plan['total_amount']); ?> <small>Tsh</small></span>
+                            </div>
+                            <?php endif; ?>
                             <div class="amount-row" style="padding:8px 0; border-top:1px solid rgba(255,122,0,0.1);">
                                 <span class="label" style="font-size:11px;">Balance</span>
                                 <span class="value remaining" style="font-size:18px;"><?php echo number_format($remaining); ?> <small style="font-size:10px;">Tsh</small></span>

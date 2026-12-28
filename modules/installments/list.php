@@ -151,7 +151,7 @@ ob_start();
                         <small class="text-muted">${esc(p.created_by_name || '')}</small>
                     </td>
                     <td><span class="status-pill st-${esc(p.plan_status)}">${esc(p.plan_status)}</span></td>
-                    <td>${Number(p.total_amount).toLocaleString()} ${safeCurr}</td>
+                    <td>${Number(p.total_amount).toLocaleString()} ${safeCurr}${Number(p.discount_amount || 0) > 0 ? `<div style="font-size:11px;color:#059669;font-weight:600;">−${Number(p.discount_amount).toLocaleString()} ${safeCurr} discount</div>` : ''}</td>
                     <td class="text-success">${Number(p.paid_total).toLocaleString()}</td>
                     <td class="text-warning">${Number(p.remaining_amount).toLocaleString()}</td>
                     <td style="min-width: 120px;">

@@ -18,7 +18,7 @@ class UserService {
         $db   = Database::getInstance();
         $conn = $db->getConnection();
 
-        $sql = "SELECT u.user_id AS id, u.username, u.full_name, u.email,
+        $sql = "SELECT u.user_id, u.user_id AS id, u.username, u.full_name, u.email,
                        u.phone, u.role, u.role_id, u.department, u.is_active, u.created_at,
                        r.role_name
                 FROM users u
